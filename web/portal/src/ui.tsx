@@ -34,7 +34,7 @@ export function Empty({ title, hint }: { title: string; hint?: string }) {
 
 /**
  * 401/403 后的 key 输入界面（面板契约）。提交即写 localStorage 并重试上一个动作。
- * standalone 直连组件时才会出现；经 net-console 反代时 key 由服务端注入，走不到这里。
+ * standalone 直连组件时才会出现；经 console 反代时 key 由服务端注入，走不到这里。
  */
 export function KeyPrompt({ api, onSubmit }: { api: Api; onSubmit: () => void }) {
   const [value, setValue] = useState(api.key())

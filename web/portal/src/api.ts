@@ -1,7 +1,7 @@
 // 面板与后端 /api/* 的唯一出口。契约：鉴权头统一 X-Api-Key，key 存
 // localStorage['dns.apiKey']；收到 401/403 抛 AuthError，由界面切到 key 输入。
 //
-// 反代宿主（net-console）在服务端注入 key，面板永远拿不到 401，这套逻辑自然休眠。
+// 反代宿主（console）在服务端注入 key，面板永远拿不到 401，这套逻辑自然休眠。
 
 export const KEY_STORAGE = 'dns.apiKey'
 

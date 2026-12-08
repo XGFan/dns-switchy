@@ -73,7 +73,7 @@ Portal 是 Preact + Vite 工程，产出**单文件自包含 ES module** `panel.
 
 两者都用 Shadow DOM（open），样式（Pico.css v2 + `src/tokens.css`）全部内联进 JS，不请求任何外部资源；`api-base` 在挂载时读取一次。key 存 `localStorage['dns.apiKey']`，收到 401/403 时面板内渲染 key 输入界面。
 
-`<dns-panel>` 的版式按 net-console 的 `docs/visual-language.md`（四组件共用的视觉语言）来：区块 + 分隔线的骨架、两档按钮（动作档 1.7rem / 行内档 1.4rem，`src/panel.css` 里一条兜底规则管全部，新按钮不必挂 class）。standalone 宿主页（`public/index.html`）只负责白底与页头，内容列宽度与留白都在面板里。
+`<dns-panel>` 的版式按 console 的 `docs/visual-language.md`（四组件共用的视觉语言）来：区块 + 分隔线的骨架、两档按钮（动作档 1.7rem / 行内档 1.4rem，`src/panel.css` 里一条兜底规则管全部，新按钮不必挂 class）。standalone 宿主页（`public/index.html`）只负责白底与页头，内容列宽度与留白都在面板里。
 
 构建产物落在 `web/dist/`，由 `server.go` 的 `//go:embed all:web/dist` 打进单二进制，**产物需要提交进仓库**（CI 只跑 `go build`，不装 node）：
 
@@ -90,7 +90,7 @@ npm start              # 本地开发（PORTAL_API_TARGET=http://127.0.0.1:8080 
 
 ```shell
 PORTAL_API_TARGET=http://192.168.2.1:5553 \
-PORTAL_API_KEY=$(../../../infra/ops/net-console-dev-env.sh dns-switchy) \
+PORTAL_API_KEY=$(../../../infra/ops/console-dev-env.sh dns-switchy) \
 npm start
 ```
 

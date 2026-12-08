@@ -79,7 +79,7 @@ func (s *DnsSwitchyServer) handleConfigGet(w http.ResponseWriter, _ *http.Reques
 
 // redactAPIKey 把顶层 api_key 的值换成掩码再吐给前端。写回不受影响：POST /api/config
 // 只替换 resolvers，顶层一律取磁盘上的原文，掩码不会被写进配置文件。
-// 反代宿主（net-console）在服务端注入 key，浏览器本就不该拿到明文。
+// 反代宿主（console）在服务端注入 key，浏览器本就不该拿到明文。
 func redactAPIKey(cfg interface{}) interface{} {
 	m, ok := cfg.(*orderedMap)
 	if !ok {
@@ -282,7 +282,7 @@ type guardErr struct {
 // 同源校验只在**未配置 api_key** 时生效：它原本是「无鉴权服务的 CSRF 兜底」。
 // 一旦启用 api-key，浏览器跨站请求带不上自定义头 X-Api-Key（会触发 CORS 预检且我们
 // 不回 CORS 头），鉴权本身就是更强的 CSRF 防护；此时保留同源校验反而会挡掉
-// net-console 之类反代宿主和 curl 之外的合法调用方。
+// console 之类反代宿主和 curl 之外的合法调用方。
 func (s *DnsSwitchyServer) guardWrite(r *http.Request) (guardErr, bool) {
 	ct := r.Header.Get("Content-Type")
 	if i := strings.IndexByte(ct, ';'); i >= 0 {

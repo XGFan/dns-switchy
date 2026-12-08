@@ -23,7 +23,7 @@ npm run test:e2e                 # playwright
 
 ## CI / deploy
 
-- Woodpecker (`.woodpecker.yaml`, push to `master`): vet + test → build x86_64 ipk with UPX → scp the **service ipk only** plus `deploy/openwrt/ci-deploy.sh` to the router and run it → bark notify. luci-app is still built to keep it from rotting but is not installed (net-console ADR-0005).
+- Woodpecker (`.woodpecker.yaml`, push to `master`): vet + test → build x86_64 ipk with UPX → scp the **service ipk only** plus `deploy/openwrt/ci-deploy.sh` to the router and run it → bark notify. luci-app is still built to keep it from rotting but is not installed (console ADR-0005).
 - `ci-deploy.sh` installs, checks the service and API (with key), runs a real `nslookup`, and only then saves the ipk as lastgood (`/mnt/ext/ipk-lastgood`); any failure reinstalls lastgood. dns-switchy is the whole LAN's DNS, so keep these checks.
 - GitHub Actions (`.github/workflows/release.yml`) only runs on `v*` tags: cross-compiles 64-bit binaries (go-utils overflows 32-bit int) and publishes a GitHub Release.
 
@@ -73,7 +73,7 @@ With `http` set, `server.go` serves `/api/query`, `/api/config`, `/api/config/va
 
 ### Web portal (`web/portal/`, Preact + Vite)
 
-- Builds a single self-contained ES module `web/dist/panel.js` registering `<dns-card>` and `<dns-panel>` per the shared panel contract (`net-console/docs/panel-contract.md`); Shadow DOM, `api-base` attribute.
+- Builds a single self-contained ES module `web/dist/panel.js` registering `<dns-card>` and `<dns-panel>` per the shared panel contract (`console/docs/panel-contract.md`); Shadow DOM, `api-base` attribute.
 - `web/dist/` is a **committed build artifact**: CI has no node, so rebuild and commit it after touching the frontend.
 - CSS enters through `src/panel-bundle.css`, which uses cascade layers (`@layer pico, joy`) to put Pico.css v2 below the vendored `tokens.css` + `panel.css`. This is load-bearing: Pico defines colours on `:host(:not([data-theme=dark]))` (specificity 0,2,0), so tokens' bare `:host` mapping loses regardless of import order, and overriding on the `.pico` container does not reach Pico's derived variables (`--pico-primary-border`, `--pico-switch-checked-background-color`, …), which are substituted at `:host` level. When verifying, probe a **bare** Pico control (`<button>` with no class); elements using `var(--joy-*)` directly (e.g. `.badge`) look right even when the override is broken.
 

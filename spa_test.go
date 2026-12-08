@@ -39,7 +39,7 @@ func TestSpaHandlerServesPanelJS(t *testing.T) {
 }
 
 // 探活语义的核心：panel.js 缺失（例如忘了 npm run build）必须如实 404，
-// 绝不能被 SPA 兜底回成 index.html + 200 —— net-console 拿 2xx 当在线判据，
+// 绝不能被 SPA 兜底回成 index.html + 200 —— console 拿 2xx 当在线判据，
 // 兜底会让一个没有面板的实例一直显示在线。
 func TestSpaHandlerPanelJSMissingIs404(t *testing.T) {
 	noPanel := fstest.MapFS{"index.html": {Data: []byte("<html>host page</html>")}}
@@ -79,7 +79,7 @@ func TestSpaHandlerFallsBackForUnknownPaths(t *testing.T) {
 }
 
 // 真 embed 的 web/dist 里必须有 panel.js —— 这条把「产物忘了提交」挡在 CI 上，
-// 而不是等 net-console 探活去发现。
+// 而不是等 console 探活去发现。
 func TestEmbeddedDistContainsPanelJS(t *testing.T) {
 	w := getPath(t, spaHandler(), "/panel.js")
 	if w.Code != http.StatusOK {

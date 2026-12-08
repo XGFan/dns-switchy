@@ -288,7 +288,7 @@ func spaHandlerFS(subFS fs.FS) http.Handler {
 			http.NotFound(w, r)
 			return
 		}
-		// /panel.js 是面板契约里的固定路径：net-console 既按它取组件，也拿
+		// /panel.js 是面板契约里的固定路径：console 既按它取组件，也拿
 		// 「GET /panel.js 是不是 2xx」当探活判据。
 		//
 		// 它必须显式 stat，**不能走下面的 SPA 兜底**：兜底会把找不到的路径回成

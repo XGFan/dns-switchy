@@ -5,7 +5,7 @@
 # 所以这里的验证与回滚不能省:装 → 服务在跑 → 带 key 探 API → 真解析一个域名 →
 # 全过才把本次 ipk 存为回滚目标;任何一步失败自动装回上一个验证通过的版本。
 #
-# 只装服务 ipk,**不装 luci-app**(net-console ADR-0005:LuCI 入口退役,统一入口是
+# 只装服务 ipk,**不装 luci-app**(console ADR-0005:LuCI 入口退役,统一入口是
 # 控制台;luci-app 仍被 CI 构建以防烂,需要菜单入口时手动 opkg install 产物)。
 set -eu
 
