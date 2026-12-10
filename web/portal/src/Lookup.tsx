@@ -75,13 +75,18 @@ export function Lookup({ api, onAuthRequired, compact }: LookupProps) {
         <form class="lookup-form compact" onSubmit={run}>
           <input
             type="text"
+            aria-label="域名"
             value={domain}
             placeholder="example.com"
             autocomplete="off"
             spellcheck={false}
             onInput={(e) => setDomain((e.target as HTMLInputElement).value)}
           />
-          <select value={qtype} onChange={(e) => setQtype((e.target as HTMLSelectElement).value)}>
+          <select
+            aria-label="类型"
+            value={qtype}
+            onChange={(e) => setQtype((e.target as HTMLSelectElement).value)}
+          >
             {typeOptions}
           </select>
           <button type="submit" class="outline" disabled={busy}>

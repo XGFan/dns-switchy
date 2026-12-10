@@ -1,6 +1,7 @@
 import { expect, test } from '@playwright/test'
 import type { ChildProcess } from 'node:child_process'
 import { readFileSync, writeFileSync } from 'node:fs'
+import path from 'node:path'
 import { API_KEY, startServer } from './server'
 
 let proc: ChildProcess
@@ -239,4 +240,86 @@ test('版本冲突后 Save 被锁死，不能二次覆盖', async ({ page }) => 
   await page.getByRole('button', { name: '重新加载（丢弃本地改动）' }).click()
   await expect(page.getByText('配置已在别处变更')).toHaveCount(0)
   await expect(page.locator('.r-item').first()).not.toContainText('loser-edit')
+})
+
+/** 从 src/tokens.css 读取亮色变量对应的 rgb(...) 值，避免测试里写死色号。 */
+function tokenRgb(varName: string): string {
+  const css = readFileSync(path.resolve(import.meta.dirname, '../src/tokens.css'), 'utf8')
+  const m = css.match(new RegExp(`${varName}:\\s*#([0-9a-fA-F]{6})`))
+  if (!m) throw new Error(`token not found in tokens.css: ${varName}`)
+  const hex = m[1]
+  const r = parseInt(hex.slice(0, 2), 16)
+  const g = parseInt(hex.slice(2, 4), 16)
+  const b = parseInt(hex.slice(4, 6), 16)
+  return `rgb(${r}, ${g}, ${b})`
+}
+
+// joy 视觉基线：同一行控件（输入框/下拉/按钮）高度严格相等且为 30px（±0.5），
+// 裸 Pico 主按钮与 standalone 页面底色与 tokens.css 一致。
+test('joy 视觉基线：同一行控件等高 30px 且主题色来自 tokens.css', async ({ page }) => {
+  await page.goto('/')
+  await page.evaluate((k) => localStorage.setItem('dns.apiKey', k), API_KEY)
+  await page.reload()
+  await page.waitForSelector('.section-lookup')
+
+  // standalone 页面底色应为 --joy-bg-subtle
+  const bodyBg = await page.evaluate(() => getComputedStyle(document.body).backgroundColor)
+  expect(bodyBg).toBe(tokenRgb('--joy-bg-subtle'))
+
+  // 页头与面板内容列对齐：standalone 页 h1 左边 x 等于面板第一个区块头的左边 x（±1px）
+  const h1Box = await page.locator('header h1').boundingBox()
+  const firstSectionHeadBox = await page.locator('dns-panel .section-head').first().boundingBox()
+  expect(h1Box).not.toBeNull()
+  expect(firstSectionHeadBox).not.toBeNull()
+  expect(Math.abs(h1Box!.x - firstSectionHeadBox!.x)).toBeLessThanOrEqual(1)
+
+  // 面板查询行：域名输入框、类型下拉、查询按钮高度相等且均为 30（±0.5）
+  const panelForm = page.locator('dns-panel .section-lookup .lookup-form')
+  const panelInput = panelForm.locator('input[type="text"]')
+  const panelSelect = panelForm.locator('select')
+  const panelBtn = panelForm.locator('button[type="submit"]')
+
+  const panelHeights = await Promise.all(
+    [panelInput, panelSelect, panelBtn].map(async (loc) => {
+      const box = await loc.boundingBox()
+      expect(box).not.toBeNull()
+      return box!.height
+    })
+  )
+  for (const h of panelHeights) {
+    expect(Math.abs(h - 30)).toBeLessThanOrEqual(0.5)
+  }
+  expect(Math.abs(panelHeights[0] - panelHeights[1])).toBeLessThanOrEqual(0.5)
+  expect(Math.abs(panelHeights[1] - panelHeights[2])).toBeLessThanOrEqual(0.5)
+
+  // 裸主按钮（无 class）的计算背景色应为 --joy-accent，防止 Pico 主题块特异性击穿
+  const btnBg = await panelBtn.evaluate((el) => getComputedStyle(el).backgroundColor)
+  expect(btnBg).toBe(tokenRgb('--joy-accent'))
+
+  // 卡片快捷查询行：同样三控件等高 30（±0.5），且输入框与下拉具备 aria-label
+  await page.evaluate(() => {
+    const el = document.createElement('dns-card')
+    el.setAttribute('api-base', '/api')
+    document.body.appendChild(el)
+  })
+  const cardForm = page.locator('dns-card .lookup-form.compact')
+  const cardInput = cardForm.locator('input[type="text"]')
+  const cardSelect = cardForm.locator('select')
+  const cardBtn = cardForm.locator('button[type="submit"]')
+  await expect(cardInput).toBeVisible()
+  await expect(cardInput).toHaveAttribute('aria-label', '域名')
+  await expect(cardSelect).toHaveAttribute('aria-label', '类型')
+
+  const cardHeights = await Promise.all(
+    [cardInput, cardSelect, cardBtn].map(async (loc) => {
+      const box = await loc.boundingBox()
+      expect(box).not.toBeNull()
+      return box!.height
+    })
+  )
+  for (const h of cardHeights) {
+    expect(Math.abs(h - 30)).toBeLessThanOrEqual(0.5)
+  }
+  expect(Math.abs(cardHeights[0] - cardHeights[1])).toBeLessThanOrEqual(0.5)
+  expect(Math.abs(cardHeights[1] - cardHeights[2])).toBeLessThanOrEqual(0.5)
 })

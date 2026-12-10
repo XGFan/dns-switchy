@@ -1,42 +1,19 @@
-/* dns-switchy 面板的自有样式。本文件整体位于 joy 层（见 panel-bundle.css），
- * 层序已经压过 Pico，所以这里不需要为了特异性去堆选择器。
- *
- * --joy-* → --pico-* 的映射**不在这里**，在 vendored 的 tokens.css 里；那份是四个
- * 仓库共享的权威副本，改色板只改它。下面只放本面板私有的变量与布局。
- *
- * 版式一律按 console/docs/visual-language.md 的刻度来：区块（§6）、两档控件（§7）、
- * chip 切换组（§8）、徽章（§9）、表单（§10）、表格（§11）、空态（§12）。
- * 尺寸用 rem 而不是 em —— rem 锚定宿主文档根，:host 又被钉成 1rem，所以 rem 值
- * 就是规范里那套「相对宿主 1em」的刻度；写 em 会被 .pico 的 0.9rem 再乘一次。 */
+/* dns-switchy 面板与卡片样式。基底（Pico）与设计变量（tokens）由 panel-bundle.css 拼在前面。
+ * 所有颜色、字号、圆角、间距、控件高度与动效时长均走 joy 设计变量。 */
+
 :host {
-  /* 自定义元素默认是 inline，宿主页里会跟着行盒走（底部多出一条基线空隙）。 */
   display: block;
-
-  /* 抵消 shadow 内 Pico 的二次放大：Pico 把响应式字号写在 :host,:root 上
-   * （`:where(:host){font-size:var(--pico-font-size)}`，宽屏是 125%），叠在宿主页
-   * 已放大的基准上会让卡片再放大一次（页面 20px × 125% = 25px）。rem 锚定宿主
-   * 文档根，正好回到页面文字尺度（面板契约「卡片视觉基准」）。 */
-  font-size: 1rem;
-
-  /* 这两个**不是**派生变量：Pico 把它们写成写死的 rgba()，不引用 --pico-primary，
-   * 所以层序帮不上忙，必须手动映射。漏掉的表现是链接下划线与聚焦圈仍是 azure，
-   * 而按钮已经是 joy 色——只看按钮会以为改好了。透明度沿用 Pico 的 .5 / .375。 */
-  --pico-primary-underline: color-mix(in srgb, var(--joy-accent, #5e81ac) 50%, transparent);
-  --pico-primary-focus: color-mix(in srgb, var(--joy-accent, #5e81ac) 37.5%, transparent);
-
-  /* 面板内部间距比 Pico 默认紧一档：这是嵌在控制台格子里的组件，不是整页文档。 */
-  --pico-spacing: 0.8rem;
-  --pico-form-element-spacing-vertical: 0.5rem;
-  --pico-form-element-spacing-horizontal: 0.7rem;
-  --pico-typography-spacing-vertical: 0.8rem;
-
-  --mono: ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace;
+  font-family: var(--joy-font-sans);
+  /* 显式锚定 joy 界面默认字号，抵消 Pico 在 :host 上的响应式放大。 */
+  font-size: var(--joy-text-sm);
+  /* 宿主底色透明：壳内与 standalone 均由宿主提供页面或卡片底色。 */
+  background: transparent;
 }
 
 .pico {
-  font-size: 0.9rem;
-  color: var(--pico-color);
-  background: var(--pico-background-color);
+  font-size: var(--joy-text-sm);
+  color: var(--joy-fg);
+  background: transparent;
 }
 
 /* Pico 的表单控件默认 margin-bottom，密集表单里会撑得很散 */
@@ -46,293 +23,314 @@
   margin-bottom: 0;
 }
 
-/* ── 页面骨架（§5）──
- * 内容列 72rem 居中、两侧最小 1rem；壳内与 standalone 同一份（standalone 宿主页
- * 只画页头，不再自己定宽）。卡片不参与——它的宽度由壳的格子决定。 */
+/* ── 页面骨架 ──
+ * 内容列 72rem 居中、左右留白 var(--joy-space-6)；壳内与 standalone 同一份
+ * （standalone 宿主页只画页头，不再自己定宽）。卡片不参与——它的宽度由壳的格子决定。 */
 .panel {
   box-sizing: border-box;
   max-width: 72rem;
   margin-inline: auto;
-  padding: 1rem;
+  padding: var(--joy-space-4) var(--joy-space-6);
 }
 
-/* ── 区块（§6）──
+/* ── 区块 ──
  * 区块头是一行 space-between：左标题、右徽章/动作；一条 1px 分隔线之外没有卡壳，
  * 内容直接排在页面上。 */
 .section {
-  margin-bottom: 2rem;
+  margin-bottom: var(--joy-space-8);
 }
+
 .section:last-child {
   margin-bottom: 0;
 }
+
 .section-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 0.5rem;
+  gap: var(--joy-space-2);
   flex-wrap: wrap;
-  margin: 0 0 0.75rem;
-  padding: 0 0 0.5rem;
-  border-bottom: 1px solid var(--pico-muted-border-color);
+  margin: 0 0 var(--joy-space-3);
+  padding: 0 0 var(--joy-space-2);
+  border-bottom: 1px solid var(--joy-border);
 }
+
 .pico .section-title {
   margin: 0;
-  font-size: 1rem;
-  font-weight: 600;
+  font-size: var(--joy-title-sm);
+  font-weight: var(--joy-title-sm-weight);
 }
+
 .section-actions {
   display: flex;
   align-items: center;
-  gap: 0.5rem;
+  gap: var(--joy-space-2);
   flex-wrap: wrap;
 }
+
 /* 区块头右侧的说明文字（只读提示、命中的 resolver 之类） */
 .head-note {
   display: inline-flex;
   align-items: center;
-  gap: 0.35rem;
-  color: var(--pico-muted-color);
-  font-size: 0.8rem;
+  gap: var(--joy-space-1_5);
+  color: var(--joy-muted);
+  font-size: var(--joy-text-xs);
+  font-variant-numeric: tabular-nums;
 }
 
-/* ── 控件两档（§7）──
- *
- * **以「面板里所有 button 默认动作档」兜底**，不逐个挂 class：只有这一处定尺寸，
- * 新加的按钮不写 class 也自动是动作档，不会长回 Pico 的默认高度，也不会像早先那样
- * 一个面板里冒出 .btn-sm / .btn-icon / 裸按钮三种高度。
- *   动作档（默认，1.7rem）—— 区块头动作、表单提交、列表工具条
- *   行内档（.btn-inline，1.4rem）—— 行内的 ✕ / ↑ / ↓ 这类小动作
- * 唯一的例外是卡片里的快捷查询（.lookup-form.compact），它有自己的紧凑基准
- * （面板契约「卡片视觉基准」），在本文件末尾显式退订这一档。
- * inline-flex + line-height:1 让高度只由 height 决定，不被字号或 aria-busy 的转圈带偏。 */
+/* ── 控件（默认高度、内边距与字号由 tokens.css 校准为 --joy-control）── */
 .pico button {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
   width: auto;
   margin: 0;
-  height: 1.7rem;
-  padding: 0 0.85em;
-  border-radius: var(--joy-radius, 6px);
-  font-size: 0.85rem;
-  line-height: 1;
   white-space: nowrap;
   cursor: pointer;
   transition:
-    background-color 0.15s ease,
-    border-color 0.15s ease,
-    color 0.15s ease;
+    background-color var(--joy-duration-fast) var(--joy-ease),
+    border-color var(--joy-duration-fast) var(--joy-ease),
+    color var(--joy-duration-fast) var(--joy-ease);
 }
+
+.pico button:focus-visible,
+.pico input:focus-visible,
+.pico select:focus-visible,
+.pico textarea:focus-visible {
+  outline: 2px solid var(--joy-focus);
+  outline-offset: 1px;
+}
+
+/* 表格/列表行内的小号操作按钮（↑ / ↓ / ✕） */
 .pico .btn-inline {
-  height: 1.4rem;
-  padding: 0 0.6em;
-  font-size: 0.78rem;
+  height: var(--joy-control-sm);
+  padding: 0 var(--joy-space-2);
+  font-size: var(--joy-text-xs);
 }
 
-/* 输入框/下拉与动作档等高，同一 flex 行里不许参差（§7）。
- * 只点名文本类控件：勾选框走 Pico 原样，textarea 要能多行。 */
-.pico input[type='text'],
-.pico input[type='password'],
-.pico select {
-  height: 1.7rem;
-  padding: 0 0.5em;
-  font-size: 0.85rem;
-}
-.pico textarea {
-  padding: 0.4rem 0.5em;
-  font-size: 0.85rem;
-}
-
-/* 危险动作：err 描边，悬停才实心白字（§7）。删除类按钮用它，不用实心红。 */
+/* 危险动作：err 描边与字，悬停用 err-fill 实心 + on-err 字。删除类按钮用它。 */
 .pico .btn-danger {
   background: transparent;
-  border-color: var(--joy-err, #bf616a);
-  color: var(--joy-err, #bf616a);
-}
-.pico .btn-danger:hover,
-.pico .btn-danger:focus {
-  background: var(--joy-err, #bf616a);
-  border-color: var(--joy-err, #bf616a);
-  color: #fff;
+  border-color: var(--joy-err);
+  color: var(--joy-err);
 }
 
-/* 「+ 添加…」这类新增入口：虚线描边的安静形态，属行内档。 */
+.pico .btn-danger:hover,
+.pico .btn-danger:focus-visible {
+  background: var(--joy-err-fill);
+  border-color: var(--joy-err-fill);
+  color: var(--joy-on-err);
+}
+
+/* 「+ 添加…」这类新增入口：虚线描边的安静形态，属行内小号按钮。 */
 .pico .add-line {
   align-self: flex-start;
-  height: 1.4rem;
-  padding: 0 0.6em;
-  font-size: 0.78rem;
+  height: var(--joy-control-sm);
+  padding: 0 var(--joy-space-2);
+  font-size: var(--joy-text-xs);
   background: transparent;
-  border: 1px dashed var(--pico-muted-border-color);
-  color: var(--joy-accent, #5e81ac);
+  border: 1px dashed var(--joy-border-strong);
+  color: var(--joy-accent-text);
 }
+
 .pico .add-line:hover {
-  border-color: var(--joy-accent, #5e81ac);
+  border-color: var(--joy-accent);
+  background: var(--joy-hover);
 }
 
 /* ── 通用小件 ── */
 .row {
   display: flex;
   align-items: center;
-  gap: 0.5rem;
+  gap: var(--joy-space-2);
   flex-wrap: wrap;
 }
+
 .spacer {
   flex: 1;
 }
+
 .mono {
-  font-family: var(--mono);
-}
-.muted {
-  color: var(--pico-muted-color);
-}
-.tiny {
-  font-size: 0.8rem;
-}
-.hint {
-  color: var(--pico-muted-color);
-  font-weight: 400;
-  font-size: 0.8rem;
-  margin-left: 0.35rem;
+  font-family: var(--joy-font-mono);
 }
 
-/* ── 提示条（§12）──
- * 语义色只走左描边 + 浅底，不画整圈框：这些提示常出现在子卡内部，
- * 带框容器只允许一级（§6）。 */
+.muted {
+  color: var(--joy-muted);
+}
+
+.tiny {
+  font-size: var(--joy-text-xs);
+}
+
+.hint {
+  color: var(--joy-muted);
+  font-weight: 400;
+  font-size: var(--joy-text-xs);
+  margin-left: var(--joy-space-1_5);
+}
+
+/* ── 提示条：四边 1px 同色系描边 + 浅底 + *-text 字 ── */
 .notice {
-  padding: 0.5rem 0.75rem;
-  border-radius: var(--joy-radius, 6px);
-  border-left: 3px solid var(--pico-muted-border-color);
-  background: var(--pico-code-background-color);
-  font-size: 0.85rem;
-  line-height: 1.5;
+  padding: var(--joy-space-2) var(--joy-space-3);
+  border: 1px solid var(--joy-border-strong);
+  border-radius: var(--joy-radius);
+  background: var(--joy-bg-subtle);
+  color: var(--joy-fg-secondary);
+  font-size: var(--joy-text-sm);
+  line-height: var(--joy-text-sm-leading);
 }
+
 .notice-ok {
-  border-left-color: var(--joy-ok, #a3be8c);
+  border-color: var(--joy-ok);
+  background: var(--joy-ok-soft);
+  color: var(--joy-ok-text);
 }
+
 .notice-warn {
-  border-left-color: var(--joy-warn, #ebcb8b);
+  border-color: var(--joy-warn);
+  background: var(--joy-warn-soft);
+  color: var(--joy-warn-text);
 }
+
 .notice-err {
-  border-left-color: var(--joy-err, #bf616a);
+  border-color: var(--joy-err);
+  background: var(--joy-err-soft);
+  color: var(--joy-err-text);
 }
+
 .pico .notice code {
   display: block;
-  margin-top: 0.25rem;
-  font-size: 0.8rem;
-  color: var(--pico-muted-color);
+  margin-top: var(--joy-space-1);
+  font-family: var(--joy-font-mono);
+  font-size: var(--joy-text-xs);
+  color: inherit;
   word-break: break-all;
   background: none;
   padding: 0;
 }
 
 .spinner {
-  width: 15px;
-  height: 15px;
-  border: 2px solid var(--pico-muted-border-color);
-  border-top-color: var(--joy-accent, #5e81ac);
-  border-radius: 50%;
+  width: var(--joy-icon);
+  height: var(--joy-icon);
+  border: 2px solid var(--joy-border-strong);
+  border-top-color: var(--joy-accent);
+  border-radius: var(--joy-radius-full);
   animation: spin 0.6s linear infinite;
   display: inline-block;
   vertical-align: -2px;
 }
+
 @keyframes spin {
   to {
     transform: rotate(360deg);
   }
 }
 
-/* ── 徽章（§9）── */
+/* ── 徽章 ── */
 .badge {
-  display: inline-block;
-  padding: 0.1rem 0.45rem;
-  border-radius: var(--joy-radius, 6px);
-  font-size: 0.8rem;
+  display: inline-flex;
+  align-items: center;
+  padding: 0 var(--joy-space-1_5);
+  border-radius: var(--joy-radius-sm);
+  font-size: var(--joy-text-xs);
   font-weight: 500;
-  border: 1px solid var(--pico-muted-border-color);
-  color: var(--pico-muted-color);
+  line-height: var(--joy-text-xs-leading);
+  border: 1px solid var(--joy-border-strong);
+  color: var(--joy-muted);
   white-space: nowrap;
 }
-/* 状态徽章：底色即状态、深字；标识/计数继续用上面的中性描边。
- * 失败态在本面板走 notice 条（就近显示错误详情），所以这里只有 ok / warn 两档。 */
+
+/* 状态徽章：浅底 + *-text 字，不用实心底。 */
 .badge-ok,
 .badge-warn {
   border-color: transparent;
-  font-weight: 600;
-  color: #1c1c1c;
 }
+
 .badge-ok {
-  background: var(--joy-ok, #a3be8c);
+  background: var(--joy-ok-soft);
+  color: var(--joy-ok-text);
 }
+
 .badge-warn {
-  background: var(--joy-warn, #ebcb8b);
+  background: var(--joy-warn-soft);
+  color: var(--joy-warn-text);
 }
+
 .badge.mono {
-  font-family: var(--mono);
+  font-family: var(--joy-font-mono);
 }
 
 /* ── lookup ── */
-/* 顶标签布局（§10）：查询区块里两个输入宽窄悬殊，标签压在各自上方，
- * 提交按钮与输入框底对齐。 */
-/* 查询行铺满内容列：域名框吃掉全部余量，类型定宽，提交按钮落在最右端——
- * 三者靠 flex 自然分布，不用 margin-left:auto 去顶。 */
+/* 顶标签布局：查询区块里两个输入宽窄悬殊，标签压在各自上方，提交按钮与输入框底对齐。 */
 .lookup-form {
   display: flex;
-  gap: 0.75rem;
+  gap: var(--joy-space-3);
   flex-wrap: wrap;
   align-items: flex-end;
 }
+
 .lf-field {
   display: flex;
   flex-direction: column;
-  gap: 0.25rem;
+  gap: var(--joy-space-1);
   min-width: 0;
 }
-.lf-field > label {
-  font-size: 0.85rem;
-  color: var(--pico-muted-color);
+
+/* 清掉 Pico 给 label 的默认 margin-bottom，由容器 gap 统一控制间距。 */
+.pico .lf-field > label {
+  margin: 0;
+  font-size: var(--joy-text-xs);
+  color: var(--joy-muted);
 }
+
 .lf-domain {
   flex: 1 1 18rem;
 }
+
 .lf-type {
   flex: 0 0 7rem;
 }
+
 .pico .lookup-form input[type='text'],
 .pico .lookup-form select {
-  font-family: var(--mono);
+  font-family: var(--joy-font-mono);
 }
 
 .table-wrap {
   overflow-x: auto;
 }
-/* 表格（§11）：表头 muted 无底色、行悬停浅灰、数字右对齐。 */
+
+/* 表格：表头 muted 无底色、行悬停 --joy-hover、数字右对齐 + tabular-nums。 */
 .pico table.answers {
   width: 100%;
-  font-size: 0.9rem;
+  font-size: var(--joy-text-sm);
   margin: 0;
 }
+
 .pico table.answers th {
-  padding: 0.4rem 0.6rem;
-  font-size: 0.8rem;
+  padding: var(--joy-space-1_5) var(--joy-space-3);
+  font-size: var(--joy-text-xs);
   font-weight: 500;
-  color: var(--pico-muted-color);
+  color: var(--joy-muted);
   background: none;
-  border-bottom: 1px solid var(--pico-muted-border-color);
+  border-bottom: 1px solid var(--joy-border);
 }
+
 .pico table.answers td {
-  padding: 0.4rem 0.6rem;
-  font-family: var(--mono);
+  padding: var(--joy-space-1_5) var(--joy-space-3);
+  font-family: var(--joy-font-mono);
+  font-size: var(--joy-code);
   word-break: break-all;
   vertical-align: top;
-  border-bottom: 1px solid var(--pico-muted-border-color);
+  border-bottom: 1px solid var(--joy-border);
 }
+
 .pico table.answers tbody tr {
-  transition: background-color 0.15s ease;
+  height: var(--joy-row);
+  transition: background-color var(--joy-duration-fast) var(--joy-ease);
 }
+
 .pico table.answers tbody tr:hover {
-  background: var(--pico-secondary-background);
+  background: var(--joy-hover);
 }
+
 .pico table.answers .num {
   text-align: right;
   font-variant-numeric: tabular-nums;
@@ -342,401 +340,441 @@
 .ro-grid {
   display: flex;
   flex-wrap: wrap;
-  gap: 0.4rem 1.5rem;
-  font-size: 0.85rem;
+  gap: var(--joy-space-1_5) var(--joy-space-6);
+  font-size: var(--joy-text-sm);
 }
+
 .ro-grid .k {
-  color: var(--pico-muted-color);
-  margin-right: 0.35rem;
+  color: var(--joy-muted);
+  margin-right: var(--joy-space-1_5);
 }
+
 .ro-grid .v {
-  font-family: var(--mono);
+  font-family: var(--joy-font-mono);
+  font-variant-numeric: tabular-nums;
 }
 
 /* ── config: master/detail ──
- * 这两块是「子卡」——§6 允许的唯一一级成组容器：白底 + 1px muted 边 + joy 圆角。
- * 子卡内部不再出现第二级带框容器（upstream 分组、提示条都已改成分隔线/左描边）。 */
+ * 这两块是「子卡」——唯一允许的一级成组容器：--joy-surface 底 + 1px --joy-border + --joy-radius-lg。
+ * 子卡内部不再出现第二级带框容器（upstream 分组改成分隔线）。 */
 .master-detail {
   display: grid;
   grid-template-columns: minmax(190px, 260px) 1fr;
-  gap: 1rem;
+  gap: var(--joy-space-4);
   align-items: start;
 }
+
 .master {
-  border: 1px solid var(--pico-muted-border-color);
-  border-radius: var(--joy-radius, 6px);
-  background: var(--pico-card-background-color);
+  border: 1px solid var(--joy-border);
+  border-radius: var(--joy-radius-lg);
+  background: var(--joy-surface);
   display: flex;
   flex-direction: column;
   overflow: hidden;
 }
+
 .master-head {
-  padding: 0.5rem 0.6rem;
-  font-size: 0.8rem;
-  color: var(--pico-muted-color);
-  border-bottom: 1px solid var(--pico-muted-border-color);
+  padding: var(--joy-space-2) var(--joy-space-3);
+  font-size: var(--joy-text-xs);
+  color: var(--joy-muted);
+  border-bottom: 1px solid var(--joy-border);
 }
+
 .r-list {
-  padding: 0.3rem;
+  padding: var(--joy-space-1);
   max-height: 26rem;
   overflow-y: auto;
 }
+
 .r-item {
   display: flex;
   align-items: center;
-  gap: 0.4rem;
-  padding: 0.35rem 0.4rem;
-  border-radius: var(--joy-radius, 6px);
+  min-height: var(--joy-row);
+  gap: var(--joy-space-1_5);
+  padding: var(--joy-space-1) var(--joy-space-2);
+  border-radius: var(--joy-radius);
   border: 1px solid transparent;
   cursor: pointer;
-  margin-bottom: 0.15rem;
+  margin-bottom: var(--joy-space-0_5);
   transition:
-    background-color 0.15s ease,
-    border-color 0.15s ease;
+    background-color var(--joy-duration-fast) var(--joy-ease),
+    border-color var(--joy-duration-fast) var(--joy-ease);
 }
-/* 选中/悬停用 accent 的低透明度着色，而不是 Pico 的 secondary 实心底色：
- * 后者在两套主题下都会把行内的 muted 文字（序号、type 徽章）压到看不清。 */
+
 .r-item:hover {
-  background: color-mix(in srgb, var(--joy-accent, #5e81ac) 10%, transparent);
+  background: var(--joy-hover);
 }
+
 .r-item[aria-selected='true'] {
-  border-color: var(--joy-accent, #5e81ac);
-  background: color-mix(in srgb, var(--joy-accent, #5e81ac) 16%, transparent);
+  background: var(--joy-selected);
+  color: var(--joy-fg);
+  font-weight: 500;
 }
+
 .r-item.dragging {
   opacity: 0.4;
 }
+
 .r-item.dragover {
-  box-shadow: inset 0 2px 0 var(--joy-accent, #5e81ac);
+  box-shadow: inset 0 2px 0 var(--joy-accent);
 }
+
 .r-handle {
   cursor: grab;
-  color: var(--pico-muted-color);
+  color: var(--joy-muted);
   user-select: none;
   flex-shrink: 0;
 }
+
 .r-idx {
-  font-family: var(--mono);
-  font-size: 0.8rem;
-  color: var(--pico-muted-color);
+  font-family: var(--joy-font-mono);
+  font-size: var(--joy-text-xs);
+  font-variant-numeric: tabular-nums;
+  color: var(--joy-muted);
   width: 1.1rem;
   text-align: right;
   flex-shrink: 0;
 }
+
 .r-label {
   flex: 1;
   min-width: 0;
-  font-size: 0.85rem;
+  font-size: var(--joy-text-sm);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+
 .r-label.unnamed {
   font-style: italic;
-  color: var(--pico-muted-color);
+  color: var(--joy-muted);
 }
+
 .master-foot {
   display: flex;
-  gap: 0.4rem;
+  gap: var(--joy-space-1_5);
   align-items: center;
-  padding: 0.5rem;
-  border-top: 1px solid var(--pico-muted-border-color);
+  padding: var(--joy-space-2);
+  border-top: 1px solid var(--joy-border);
 }
+
 .add-wrap {
   position: relative;
 }
+
 .add-menu {
   position: absolute;
-  bottom: calc(100% + 4px);
+  bottom: calc(100% + var(--joy-space-1));
   left: 0;
   z-index: 20;
-  background: var(--pico-background-color);
-  border: 1px solid var(--pico-muted-border-color);
-  border-radius: var(--joy-radius, 6px);
-  padding: 0.2rem;
+  background: var(--joy-surface);
+  border-radius: var(--joy-radius-lg);
+  padding: var(--joy-space-1);
   min-width: 9.5rem;
-  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.18);
+  box-shadow: var(--joy-shadow-popover);
 }
-/* 菜单项是列表行，不走两档尺寸：整行可点、左对齐。 */
+
+/* 菜单项是弹层列表行：整行可点、左对齐、高 --joy-row。 */
 .pico .add-menu button {
-  display: block;
+  display: flex;
+  justify-content: flex-start;
   width: 100%;
-  height: auto;
+  height: var(--joy-row);
   text-align: left;
   background: transparent;
   border: none;
-  color: var(--pico-color);
-  padding: 0.3rem 0.4rem;
-  font-size: 0.85rem;
-  line-height: 1.5;
-  border-radius: 4px;
+  color: var(--joy-fg);
+  padding: 0 var(--joy-space-2);
+  font-size: var(--joy-text-sm);
+  font-weight: 400;
+  border-radius: var(--joy-radius-sm);
 }
+
 .pico .add-menu button:hover {
-  background: var(--pico-secondary-background);
-  color: var(--pico-secondary-inverse);
+  background: var(--joy-hover);
+  color: var(--joy-fg);
 }
 
 .detail {
-  border: 1px solid var(--pico-muted-border-color);
-  border-radius: var(--joy-radius, 6px);
-  background: var(--pico-card-background-color);
-  padding: 1rem;
+  border: 1px solid var(--joy-border);
+  border-radius: var(--joy-radius-lg);
+  background: var(--joy-surface);
+  padding: var(--joy-space-3);
   min-width: 0;
 }
+
 .detail-head {
   display: flex;
   align-items: center;
-  gap: 0.5rem;
-  margin-bottom: 0.75rem;
-  padding-bottom: 0.5rem;
-  border-bottom: 1px solid var(--pico-muted-border-color);
+  gap: var(--joy-space-2);
+  margin-bottom: var(--joy-space-3);
+  padding-bottom: var(--joy-space-2);
+  border-bottom: 1px solid var(--joy-border);
 }
+
 .detail-name {
-  font-weight: 600;
+  font-size: var(--joy-title-sm);
+  font-weight: var(--joy-title-sm-weight);
 }
+
 .pico .back-btn {
   display: none;
 }
 
-/* 顶标签（§10）：detail 里的字段名是 YAML 键（config.serverIP、refreshInterval），
- * 后面还挂中文说明，左标签列塞不下；且规则列表、upstream 这些值本身就是整块内容。
- * 面板内统一这一种标签布局，不跟左标签网格混用。 */
+/* 顶标签：detail 里的字段名是 YAML 键（config.serverIP、refreshInterval），
+ * 后面还挂中文说明，左标签列塞不下；面板内统一这一种标签布局。 */
 .field {
-  margin-bottom: 0.75rem;
+  margin-bottom: var(--joy-space-3);
 }
-.field > label {
+
+.pico .field > label {
   display: block;
-  margin-bottom: 0.25rem;
-  color: var(--pico-muted-color);
-  font-size: 0.85rem;
+  margin-bottom: var(--joy-space-1);
+  color: var(--joy-muted);
+  font-size: var(--joy-text-xs);
 }
+
 .pico .field input[type='text'],
 .pico .field textarea,
 .pico .field select {
-  font-family: var(--mono);
+  font-family: var(--joy-font-mono);
 }
+
 .field-row {
   display: flex;
-  gap: 1rem;
+  gap: var(--joy-space-4);
   flex-wrap: wrap;
 }
+
 .field-row > .field {
   flex: 1 1 14rem;
   min-width: 0;
 }
-.check-line {
+
+.pico .check-line {
   display: flex;
   align-items: center;
-  gap: 0.4rem;
-  font-size: 0.85rem;
+  gap: var(--joy-space-1_5);
+  margin: 0;
+  font-size: var(--joy-text-sm);
+  color: var(--joy-fg);
   cursor: pointer;
 }
-/* 勾选框交给 Pico 自己定尺寸：它是 appearance:none 画出来的，宽度一旦被覆盖成 auto
- * 就会塌成一条竖线（之前那条 width:auto 正是这么把 break-on-fail 压没的）。 */
+
+/* 勾选框交给 Pico 自己定尺寸：它是 appearance:none 画出来的，宽度一旦被覆盖成 auto 就会塌掉。 */
 .pico .check-line input[type='checkbox'] {
   width: 1.25em;
   height: 1.25em;
   margin: 0;
   flex-shrink: 0;
+  accent-color: var(--joy-accent);
 }
 
 .row-list {
   display: flex;
   flex-direction: column;
-  gap: 0.3rem;
+  gap: var(--joy-space-1_5);
 }
+
 .line-row {
   display: flex;
   align-items: center;
-  gap: 0.3rem;
+  gap: var(--joy-space-1_5);
 }
+
 .pico .line-row input {
   flex: 1;
   min-width: 0;
 }
+
 .line-row.dragging {
   opacity: 0.4;
 }
+
 .line-row.dragover {
-  box-shadow: inset 0 2px 0 var(--joy-accent, #5e81ac);
+  box-shadow: inset 0 2px 0 var(--joy-accent);
 }
-/* 行内的上移/下移：并排一对行内档按钮，跟输入框同一行高，不再上下摞成两层。 */
+
 .arrows {
   display: inline-flex;
-  gap: 0.2rem;
+  gap: var(--joy-space-1);
 }
+
 .lr-handle {
   cursor: grab;
-  color: var(--pico-muted-color);
+  color: var(--joy-muted);
   user-select: none;
   flex-shrink: 0;
   width: 0.9rem;
   text-align: center;
 }
+
 .kv-row {
   display: flex;
-  gap: 0.3rem;
+  gap: var(--joy-space-1_5);
   align-items: center;
 }
+
 .pico .kv-row input.k {
   flex: 0 0 35%;
   min-width: 5rem;
 }
+
 .pico .kv-row input.v {
   flex: 1;
   min-width: 0;
 }
 
-/* 多选标记（记录类型）：与切换组同一套 chip 语言，只是可多选，尺寸走行内档。 */
+/* 多选标记（记录类型）：可多选，尺寸走 --joy-control-sm。 */
 .qtype-grid {
   display: flex;
   flex-wrap: wrap;
-  gap: 0.3rem;
+  gap: var(--joy-space-1);
 }
-.qtype-chip {
+
+.pico .qtype-chip {
   display: inline-flex;
   align-items: center;
-  height: 1.4rem;
-  padding: 0 0.6em;
-  border: 1px solid transparent;
-  border-radius: var(--joy-radius, 6px);
-  background: var(--pico-secondary-background);
-  font-family: var(--mono);
-  font-size: 0.78rem;
-  color: var(--pico-secondary-inverse);
+  height: var(--joy-control-sm);
+  padding: 0 var(--joy-space-2);
+  margin: 0;
+  border: 1px solid var(--joy-border-strong);
+  border-radius: var(--joy-radius);
+  background: var(--joy-surface);
+  font-family: var(--joy-font-mono);
+  font-size: var(--joy-text-xs);
+  color: var(--joy-fg-secondary);
   cursor: pointer;
   user-select: none;
   transition:
-    background-color 0.15s ease,
-    color 0.15s ease;
+    background-color var(--joy-duration-fast) var(--joy-ease),
+    border-color var(--joy-duration-fast) var(--joy-ease),
+    color var(--joy-duration-fast) var(--joy-ease);
 }
+
+.pico .qtype-chip:hover {
+  background: var(--joy-hover);
+  color: var(--joy-fg);
+}
+
 .pico .qtype-chip input {
   display: none;
 }
-.qtype-chip.on {
-  background: var(--joy-accent, #5e81ac);
-  color: #fff;
+
+.pico .qtype-chip.on {
+  background: var(--joy-accent);
+  border-color: var(--joy-accent);
+  color: var(--joy-on-accent);
 }
 
-/* upstream 分组：子卡内不许再套框（§6），改成分隔线 + 一行小标题。 */
+/* upstream 分组：子卡内不许再套框，改成分隔线 + 一行小标题。 */
 .upstream-block {
-  padding-top: 0.5rem;
-  margin-bottom: 0.5rem;
-  border-top: 1px solid var(--pico-muted-border-color);
+  padding-top: var(--joy-space-2);
+  margin-bottom: var(--joy-space-2);
+  border-top: 1px solid var(--joy-border);
 }
+
 .upstream-block .ub-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  margin-bottom: 0.5rem;
+  margin-bottom: var(--joy-space-2);
 }
+
 .upstream-block .ub-title {
-  font-size: 0.8rem;
-  color: var(--pico-muted-color);
+  font-size: var(--joy-text-xs);
+  color: var(--joy-muted);
+  font-variant-numeric: tabular-nums;
 }
 
 .pico details.adv {
-  margin-top: 0.75rem;
-  border-top: 1px solid var(--pico-muted-border-color);
-  padding-top: 0.75rem;
+  margin-top: var(--joy-space-3);
+  border-top: 1px solid var(--joy-border);
+  padding-top: var(--joy-space-3);
 }
+
 .pico details.adv > summary {
-  font-size: 0.85rem;
+  font-size: var(--joy-text-sm);
   font-weight: 600;
-  color: var(--joy-accent, #5e81ac);
+  color: var(--joy-accent-text);
   cursor: pointer;
-  margin-bottom: 0.5rem;
+  margin-bottom: var(--joy-space-2);
 }
+
 .pico details.adv > summary + * {
-  margin-top: 0.5rem;
+  margin-top: var(--joy-space-2);
 }
 
 .detail-actions {
   display: flex;
-  gap: 0.5rem;
+  gap: var(--joy-space-2);
   flex-wrap: wrap;
-  margin-top: 1rem;
-  padding-top: 0.75rem;
-  border-top: 1px solid var(--pico-muted-border-color);
+  margin-top: var(--joy-space-4);
+  padding-top: var(--joy-space-3);
+  border-top: 1px solid var(--joy-border);
 }
 
-/* ── 空态（§12）：一句现状 + 一句指引，muted 居中 ── */
+/* ── 空态：一句现状 + 一句指引，muted 居中 ── */
 .empty {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 0.25rem;
-  padding: 2rem 1rem;
-  color: var(--pico-muted-color);
+  gap: var(--joy-space-1);
+  padding: var(--joy-space-8) var(--joy-space-4);
+  color: var(--joy-muted);
   text-align: center;
 }
+
 .pico .empty p {
   margin: 0;
 }
+
 .empty-title {
-  font-size: 0.9rem;
+  font-size: var(--joy-text-sm);
 }
+
 .empty-hint {
-  font-size: 0.85rem;
+  font-size: var(--joy-text-xs);
 }
 
 /* ── card ── */
-/* 卡片不能自带底色：Pico 在 `:where(:host)` 上铺了 --pico-background-color（暗色 #13171f），
- * 与壳画的卡片框（#181c25）并不同色，在格子里就是一块可见色斑（面板契约「宿主底色透明」）。
- * `.pico` 容器上那份是本文件自己铺的，必须一起清——只清 :host 色斑原样还在（实测两处同色）。
- * 都收在 `:host(dns-card)`（0,2,0，压得过 .pico 的 0,1,0）：面板与 standalone 的底色照旧。 */
-:host(dns-card),
-:host(dns-card) .pico {
-  background: transparent;
-}
-
-/* 卡片是总览摘要，与另外三张卡并排渲染：尺寸一律用 em 跟住基字号，别自己另起一套刻度
- * （面板契约「卡片视觉基准」）。 */
 .card-stats {
   display: flex;
   flex-wrap: wrap;
-  gap: 0.3em 1.1em;
-  font-size: 0.8em;
-  margin-bottom: 0.6em;
+  gap: var(--joy-space-1_5) var(--joy-space-4);
+  font-size: var(--joy-text-xs);
+  font-variant-numeric: tabular-nums;
+  margin-bottom: var(--joy-space-2);
 }
+
 .card-stats .k {
-  color: var(--pico-muted-color);
-  margin-right: 0.3em;
+  color: var(--joy-muted);
+  margin-right: var(--joy-space-1);
 }
+
 .card-stats .v {
-  font-family: var(--mono);
+  font-family: var(--joy-font-mono);
+  font-variant-numeric: tabular-nums;
 }
+
 .card-answer {
-  font-family: var(--mono);
-  font-size: 0.8em;
+  font-family: var(--joy-font-mono);
+  font-size: var(--joy-code);
+  font-variant-numeric: tabular-nums;
   word-break: break-all;
 }
 
-/* 卡内的快捷查询。Pico 原生控件是 1rem 字号 + 面板那档内边距，摆进卡片就压过了状态信息。
- * 内边距通过 --pico-form-element-spacing-* 下发（Pico 的 input/select/button 直接引用这两个
- * 变量算 padding），字号单独收窄；input 的高度 Pico 写成 calc(1rem * line-height + …)，
- * 跟自身字号无关，所以必须放开成 auto，否则控件只瘦了字、没瘦壳。
- * 面板那套两档尺寸作用域在 .panel 上，够不到这里。 */
+/* 卡内快捷查询：控件高度与字号走 tokens.css 校准的 --joy-control，同一行三控件严格等高。 */
 .lookup-form.compact {
-  --pico-form-element-spacing-vertical: 0.3em;
-  --pico-form-element-spacing-horizontal: 0.55em;
-  gap: 0.35em;
+  gap: var(--joy-space-1_5);
   align-items: center;
-  margin-bottom: 0.5em;
+  margin-bottom: var(--joy-space-2);
 }
-.pico .lookup-form.compact input[type='text'],
-.pico .lookup-form.compact select,
-.pico .lookup-form.compact button {
-  font-size: 0.85em;
-  /* 显式退订面板的两档尺寸：那一档按 rem 定死 1.7rem 高，摆进卡片就比状态信息还壮。
-   * 这里让高度重新由字号 + spacing 变量算出来，回到卡片自己的紧凑基准。 */
-  height: auto;
-  line-height: var(--pico-line-height, 1.5);
-  padding: var(--pico-form-element-spacing-vertical) var(--pico-form-element-spacing-horizontal);
-}
+
 .pico .lookup-form.compact input[type='text'] {
   flex: 1 1 7rem;
 }
+
 .pico .lookup-form.compact select {
   flex: 0 0 5.5rem;
 }
@@ -745,8 +783,9 @@
 .key-prompt {
   max-width: 26rem;
 }
+
 .pico .key-prompt input {
-  font-family: var(--mono);
+  font-family: var(--joy-font-mono);
 }
 
 /* ── 窄屏：master/detail 单列切换 ── */
@@ -754,13 +793,25 @@
   .master-detail {
     grid-template-columns: 1fr;
   }
+
   .master-detail[data-view='detail'] .master {
     display: none;
   }
+
   .master-detail[data-view='list'] .detail {
     display: none;
   }
+
   .pico .back-btn {
     display: inline-flex;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    transition: none !important;
+    animation: none !important;
   }
 }
