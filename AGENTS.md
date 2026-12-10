@@ -1,6 +1,6 @@
 # AGENTS.md
 
-DNS-Switchy is a rule-based DNS proxy written in Go (version per `go.mod`). It routes queries to different upstream resolvers by domain rules; supports UDP DNS, DoH, DoT, DNSCrypt, with caching, hot reload and an embedded web portal. See `README.md` / `USAGE.md` for config shape, `CONTEXT.md` for domain terms, `docs/adr/` for decisions.
+DNS-Switchy is a rule-based DNS proxy written in Go (version per `go.mod`). It routes queries to different upstream resolvers by domain rules; supports UDP DNS, DoH, DoT, DNSCrypt, with caching, hot reload and an embedded web portal. See `README.md` / `USAGE.md` for config shape, `GLOSSARY.md` for domain terms, `docs/adr/` for decisions.
 
 ## Build, run, test
 

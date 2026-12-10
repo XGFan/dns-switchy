@@ -8,7 +8,7 @@ mdns resolver(mDNS 桥接)承接全部 `.local` 查询,做了两个绑定在一�
 ## Considered Options
 
 - **legacy unicast 查询**(RFC 6762 §6.7:临时端口发查询、等单播回复,无需绑 5353,实现简单得多)——被实验否决:2026-07-17 于 rock5b 实测,avahi 对 legacy 查询 1ms 应答(TTL=10),而 macOS mDNSResponder 对 legacy 查询 4 连测全部沉默(`MacBook-Pro.local`/`mbp.local`);同一环境下改用"绑 5353 + 加组"的标准查询,双方均稳定应答。Mac 恰是首要解析目标,legacy 方案出局。
-- **静态条目**(hosts/dnsmasq 登记 `.local` 名字)——否决:与 mDNS 自宣告形成第二真相源,设备改名/换 IP 时静默漂移;桥接只回活答案(见 CONTEXT.md)。
+- **静态条目**(hosts/dnsmasq 登记 `.local` 名字)——否决:与 mDNS 自宣告形成第二真相源,设备改名/换 IP 时静默漂移;桥接只回活答案(见 GLOSSARY.md)。
 
 ## Consequences
 
