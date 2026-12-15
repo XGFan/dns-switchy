@@ -323,3 +323,25 @@ test('joy 视觉基线：同一行控件等高 30px 且主题色来自 tokens.cs
   expect(Math.abs(cardHeights[0] - cardHeights[1])).toBeLessThanOrEqual(0.5)
   expect(Math.abs(cardHeights[1] - cardHeights[2])).toBeLessThanOrEqual(0.5)
 })
+
+// joy 页面宽度（宽页 --joy-page-max: 1280px）：1920 宽下 standalone 页头与面板 .panel
+// 是同一个标准页容器——内容左边 x 相同，内容宽 1280 - 2 × 24 = 1232px。
+test('页面宽度：1920 宽下页头与面板内容左对齐，内容宽 1232', async ({ page }) => {
+  await page.setViewportSize({ width: 1920, height: 1000 })
+  await page.goto('/')
+  await expect(page.locator('.section-lookup')).toBeVisible()
+
+  /** 元素内容区（去掉左右 padding）的左边 x 与宽度；locator 会穿透 shadow root。 */
+  const contentBox = (selector: string) =>
+    page.locator(selector).evaluate((el) => {
+      const r = el.getBoundingClientRect()
+      const s = getComputedStyle(el)
+      const pl = parseFloat(s.paddingLeft)
+      const pr = parseFloat(s.paddingRight)
+      return { left: r.left + pl, width: r.width - pl - pr }
+    })
+
+  const header = await contentBox('body > header')
+  expect(header.width).toBe(1232)
+  expect(await contentBox('dns-panel .panel')).toEqual(header)
+})

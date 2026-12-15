@@ -24,13 +24,13 @@
 }
 
 /* ── 页面骨架 ──
- * 内容列 72rem 居中、左右留白 var(--joy-space-6)；壳内与 standalone 同一份
+ * joy 宽页标准容器（--joy-page-max 居中、左右 --joy-page-gutter）；壳内与 standalone 同一份
  * （standalone 宿主页只画页头，不再自己定宽）。卡片不参与——它的宽度由壳的格子决定。 */
 .panel {
   box-sizing: border-box;
-  max-width: 72rem;
+  max-width: var(--joy-page-max);
   margin-inline: auto;
-  padding: var(--joy-space-4) var(--joy-space-6);
+  padding: var(--joy-space-4) var(--joy-page-gutter);
 }
 
 /* ── 区块 ──

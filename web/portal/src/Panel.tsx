@@ -29,7 +29,7 @@ export function Panel({ api }: { api: Api }) {
   }, [])
 
   return (
-    // .panel 是面板的内容列（视觉语言 §5：72rem 居中 + 两侧 1rem），壳内与 standalone 同一份。
+    // .panel 是面板的内容列（joy 宽页标准容器：--joy-page-max 居中 + 两侧 --joy-page-gutter），壳内与 standalone 同一份。
     <div class="panel">
       {/* key 输入是**内联在面板顶部**的，不替换下面的子树：Save 撞 401 时用户手里
           往往攥着一堆未保存的编辑，把 Config 卸掉等于当场丢草稿。 */}

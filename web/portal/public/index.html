@@ -20,13 +20,13 @@
         -webkit-font-smoothing: antialiased;
         -moz-osx-font-smoothing: grayscale;
       }
-      /* 页头对齐面板的内容列：同样 72rem 居中，左右 var(--joy-space-6) ——
+      /* 页头对齐面板的内容列：同一个宽页标准容器（--joy-page-max 居中，左右 --joy-page-gutter）——
          面板内部也是这一档，标题与面板里第一个区块头落在同一条竖线。 */
       header {
         box-sizing: border-box;
-        max-width: 72rem;
+        max-width: var(--joy-page-max);
         margin: 0 auto;
-        padding: var(--joy-space-4) var(--joy-space-6) 0;
+        padding: var(--joy-space-4) var(--joy-page-gutter) 0;
       }
       h1 {
         margin: 0 0 var(--joy-space-1);
