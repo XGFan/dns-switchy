@@ -35,10 +35,10 @@ go build -o dns-switchy
 
 ## Web Portal
 
-设置 `http` 后，浏览器访问 `http://<host>:<port>/` 即可使用内置管理页面。页面是单页，自上而下三段：**服务概览**（顶层只读字段）、**查询**、**解析器**：
+设置 `http` 后，浏览器访问 `http://<host>:<port>/` 即可使用内置管理页面。页面是单页，自上而下三段：**服务概览**（顶层只读字段与清空全局缓存按钮）、**查询**、**解析器**：
 
 - **查询**：输入域名 + 类型，查看由哪个 resolver 解析及结果（不走缓存）。查过之后才会在查询与解析器之间插入一段「结果」。
-- **解析器**：以结构化表单**在线编辑 resolvers**——增删 / 调序 resolver（顺序即匹配优先级）、按 type 编辑字段、逐条编辑规则（`v2fly:` / `include:` / `!黑名单` / `keyword:` / `regexp:` 原样保留）。保存前校验、自动备份旧配置、原子写盘并热替换 resolver 链；保存失败不写盘，运行中的 DNS 解析全程不中断。
+- **解析器**：以结构化表单**在线编辑 resolvers**——增删 / 调序 resolver（顺序即匹配优先级）、按 type 编辑字段、逐条编辑规则（`v2fly:` / `include:` / `!黑名单` / `keyword:` / `regexp:` 原样保留）。保存前校验、自动备份旧配置、原子写盘并热替换 resolver 链；保存失败不写盘，运行中的 DNS 解析全程不中断。preloader 的详情里可单独清空它的缓存。
 
 **作用域与安全**：
 
@@ -59,6 +59,7 @@ HTTP 接口（`http` 开启时）：
 | `POST /api/config/validate` | 校验一组 resolvers（解析 + 构造 + 严格检查），不写盘 |
 | `POST /api/config` | 保存 resolvers（需带版本号做乐观并发 + 备份 + 热替换） |
 | `GET /api/stats` | 查询统计：总数、缓存命中、各 rcode、各 resolver 的查询/失败数与健康状态 |
+| `POST /api/cache/clear` | 清空缓存：`{"target":"global"}` 清全局缓存，`{"target":"preloader","name":"<名字>"}` 清该 preloader 的缓存 |
 
 **OpenWrt**：包内 init.d 让守护进程直接以 `/etc/dns-switchy/config.yaml`（持久分区）为唯一配置，因此 web 编辑**持久保存、重启不丢**；监听端口仍由 UCI `http_port`（LuCI 可改）掌控，启动 / UCI 变更时会幂等同步进该文件。LuCI 页面以 iframe 内嵌此 portal；若配了 `api_key`，iframe 内的面板首次访问会要求输入一次 key（存浏览器 localStorage）。
 

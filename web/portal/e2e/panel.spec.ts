@@ -41,7 +41,7 @@ test('standalone 宿主页挂载 dns-panel，401 后走 key 输入，然后能�
 
   // ── 单页：只读概览 + resolver 列表都在同一屏，不用切 tab ──
   await expect(page.locator('.ro-grid')).toContainText('127.0.0.1:15399')
-  await expect(page.locator('.r-item')).toHaveCount(2)
+  await expect(page.locator('.r-item')).toHaveCount(3)
   await expect(page.locator('.r-item').first()).toContainText('fake')
 
   // ── 改一个字段并保存，服务端应真的落盘 + 热替换 ──
@@ -123,14 +123,61 @@ test('dns-card 渲染摘要与快捷查询', async ({ page }) => {
 
   const card = page.locator('dns-card')
   await expect(card.locator('.card-stats')).toContainText('127.0.0.1:15399')
-  // resolvers 数量（上一个用例可能改过名字，但数量恒为 2）
-  await expect(card.locator('.card-stats')).toContainText('2')
+  // resolvers 数量（上一个用例可能改过名字，但数量恒为 3）
+  await expect(card.locator('.card-stats')).toContainText('3')
 
   await card.getByPlaceholder('example.com').fill('e2e.example')
   await card.getByRole('button', { name: '查询' }).click()
   // card 上是精简形态：只出一行值，不出表格
   await expect(card.locator('.card-answer')).toHaveText('9.9.9.9')
   await expect(card.locator('table.answers')).toHaveCount(0)
+})
+
+// 全局缓存的按钮在服务概览区块头；preloader 的按钮在各自详情里，按运行中的名字清那一个。
+test('清空全局缓存与单个 preloader 的缓存', async ({ page }) => {
+  await page.goto('/')
+  await page.evaluate((k) => localStorage.setItem('dns.apiKey', k), API_KEY)
+  await page.reload()
+  await page.waitForSelector('.r-item')
+
+  const bodies: string[] = []
+  page.on('request', (r) => {
+    if (r.url().endsWith('/api/cache/clear')) bodies.push(r.postData() || '')
+  })
+  const overview = page.locator('.section').filter({
+    has: page.locator('.section-title', { hasText: '服务概览' }),
+  })
+  const detailClear = page.locator('.detail').getByRole('button', { name: '清空缓存' })
+
+  await overview.getByRole('button', { name: '清空全局缓存' }).click()
+  await expect(overview.getByText('全局缓存已清空。')).toBeVisible()
+  await expect(overview.getByRole('button')).toHaveCount(1)
+
+  // 非 preloader 的详情里没有这个按钮
+  await page.locator('.r-item', { hasText: 'public' }).click()
+  await expect(detailClear).toHaveCount(0)
+
+  await page.locator('.r-item', { hasText: 'warm' }).click()
+  await detailClear.click()
+  await expect(page.locator('.detail').getByText('preloader warm 的缓存已清空。')).toBeVisible()
+
+  // 草稿里改名不影响：清的仍是运行中的 warm
+  await page.locator('.detail input[type=text]').first().fill('warm-draft')
+  await detailClear.click()
+
+  // 新建、还没保存的 preloader：按钮在但不可用
+  await page.getByRole('button', { name: '+ 添加 ▾' }).click()
+  await page.locator('.add-menu').getByRole('button', { name: 'preloader' }).click()
+  await expect(detailClear).toBeDisabled()
+  await expect(page.locator('.detail').getByText('有名字且已保存的 preloader 才能清空缓存。')).toBeVisible()
+
+  await expect
+    .poll(() => bodies)
+    .toEqual([
+      '{"target":"global"}',
+      '{"target":"preloader","name":"warm"}',
+      '{"target":"preloader","name":"warm"}',
+    ])
 })
 
 test('api-base 属性生效：指错前缀时请求打到那个前缀', async ({ page }) => {

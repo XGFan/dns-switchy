@@ -10,15 +10,9 @@ import {
   type RawResolver,
 } from './resolvers'
 import { ResolverForm } from './ResolverForm'
-import { Empty, ErrorBox, OkBox, Spinner } from './ui'
+import { Empty, ErrorBox, OkBox, Spinner, type Status } from './ui'
 
 let idSeq = 0
-
-interface Status {
-  kind: '' | 'ok' | 'error' | 'conflict'
-  msg?: string
-  detail?: string
-}
 
 interface ReadOnlyTop {
   addr: string
@@ -59,6 +53,13 @@ export function Config({
   const [busy, setBusy] = useState(false)
   const [justSaved, setJustSaved] = useState(false)
   const [status, setStatus] = useState<Status>({ kind: '' })
+  const [cacheBusy, setCacheBusy] = useState(false)
+  const [cacheStatus, setCacheStatus] = useState<Status>({ kind: '' })
+  // 上次加载时（即当前运行中）每个 resolver 的 type 与 name，按前端 id 记。清 preloader
+  // 缓存要用运行中的名字：草稿里改了名或改了 type，后端那条 preloader 还是旧的。
+  const [savedById, setSavedById] = useState<Map<number, { type: string; name: string }>>(
+    () => new Map()
+  )
   const [addOpen, setAddOpen] = useState(false)
   const [mobileView, setMobileView] = useState<'list' | 'detail'>('list')
   // resolver 对象是原地修改的（保留未知字段与键序），Preact 认不出来，靠这个计数器强制重渲染。
@@ -96,6 +97,9 @@ export function Config({
     list.forEach((r) => {
       r[ID_FIELD] = ++idSeq
     })
+    setSavedById(
+      new Map(list.map((r) => [r[ID_FIELD], { type: String(r.type || ''), name: String(r.name || '') }]))
+    )
     setResolvers(list)
     setSelected(
       keepSel != null && keepSel >= 0 && keepSel < list.length ? keepSel : list.length ? 0 : -1
@@ -215,6 +219,44 @@ export function Config({
     return ''
   }
 
+  // 全局缓存与 preloader 缓存互不包含（preloader 的应答不进全局缓存）：全局的按钮在
+  // 服务概览区块头，preloader 的按钮在各自的详情里。返回 null 表示撞了 401，已切到 key 输入。
+  async function requestClearCache(
+    body: { target: 'global' } | { target: 'preloader'; name: string }
+  ): Promise<Status | null> {
+    try {
+      const { status: st, data } = await api.postJSON('/cache/clear', body)
+      if (st === 200 && data?.ok) {
+        return {
+          kind: 'ok',
+          msg: body.target === 'global' ? '全局缓存已清空。' : `preloader ${body.name} 的缓存已清空。`,
+        }
+      }
+      return { kind: 'error', msg: '清空缓存失败', detail: errText(data) || `HTTP ${st}` }
+    } catch (err) {
+      if (err instanceof AuthError) {
+        onAuthRequired()
+        return null
+      }
+      return {
+        kind: 'error',
+        msg: '清空缓存请求失败',
+        detail: err instanceof Error ? err.message : String(err),
+      }
+    }
+  }
+
+  async function clearGlobalCache() {
+    setCacheBusy(true)
+    setCacheStatus({ kind: '' })
+    const s = await requestClearCache({ target: 'global' })
+    if (s) setCacheStatus(s)
+    setCacheBusy(false)
+  }
+
+  const savedCur = cur ? savedById.get(cur[ID_FIELD]) : undefined
+  const runningPreloader = savedCur && savedCur.type === 'preloader' ? savedCur.name : ''
+
   async function doValidate() {
     setBusy(true)
     clearStatus()
@@ -298,7 +340,12 @@ export function Config({
       <section class="section">
         <div class="section-head">
           <h2 class="section-title">服务概览</h2>
-          <span class="head-note">顶层字段只读，改请直接编辑配置文件</span>
+          <span class="section-actions">
+            <span class="head-note">顶层字段只读，改请直接编辑配置文件</span>
+            <button class="secondary" disabled={cacheBusy} onClick={() => void clearGlobalCache()}>
+              清空全局缓存
+            </button>
+          </span>
         </div>
         {loading ? <Spinner label="加载配置…" /> : null}
         {loadError ? (
@@ -331,6 +378,15 @@ export function Config({
               <span class="k">version</span>
               <span class="v">{version ? version.slice(0, 8) : '—'}</span>
             </span>
+          </div>
+        ) : null}
+        {cacheStatus.kind ? (
+          <div style="margin-top:1rem">
+            {cacheStatus.kind === 'ok' ? (
+              <OkBox text={cacheStatus.msg || ''} />
+            ) : (
+              <ErrorBox title={cacheStatus.msg || '出错了'} detail={cacheStatus.detail} />
+            )}
           </div>
         ) : null}
       </section>
@@ -450,6 +506,10 @@ export function Config({
                     onChange={markDirty}
                     onBack={() => setMobileView('list')}
                     onDelete={deleteResolver}
+                    runningPreloader={runningPreloader}
+                    onClearCache={() =>
+                      requestClearCache({ target: 'preloader', name: runningPreloader })
+                    }
                   />
                 ) : (
                   <Empty

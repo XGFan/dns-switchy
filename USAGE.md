@@ -260,8 +260,9 @@ rule:
 ## 缓存
 
 - 全局缓存：由顶层 `ttl` 控制，所有有应答的成功响应按 question 缓存
-- Resolver 级缓存：forward 的 `ttl` 字段覆盖全局值。设为 `-1s` 可禁用该 resolver 的缓存
-- preloader 缓存：独立于全局缓存，自动在过期前刷新
+- Resolver 级缓存：forward 的 `ttl` 字段覆盖全局值（条目仍存在全局缓存里）。设为 `-1s` 可禁用该 resolver 的缓存
+- preloader 缓存：每个 preloader 一份，独立于全局缓存，自动在过期前刷新
+- 手动清空：全局缓存在 Web Portal「服务概览」区块头清；preloader 缓存在该 preloader 的详情里清（需有名字且已保存）；也可用 [`POST /api/cache/clear`](#清空缓存)。两类缓存互不包含；保存配置热替换 resolver 时全局缓存也会自动清空
 
 ## nftset 策略路由
 
@@ -380,6 +381,20 @@ API 查询同样**不走缓存**。
 ```
 
 `resolvers` 按当前链顺序列出，名字与查询日志里的 `resolver` 字段一致；`alive` 只对带健康追踪的 forward / forward-group / preloader 给出。
+
+#### 清空缓存
+
+`POST /api/cache/clear`，请求体为 JSON：
+
+- `{"target": "global"}`：清空全局缓存，返回 `{"ok": true}`
+- `{"target": "preloader", "name": "<名字>"}`：清空当前 resolver 链上这个名字的 preloader 的缓存，返回 `{"ok": true}`；没有这个名字的 preloader 返回 404。未命名的 preloader 无法单独清空
+
+其他 `target`、或 preloader 缺 `name` 返回 400。写接口的通用校验同样适用：`Content-Type` 必须是 `application/json`，未配 `api_key` 时校验同源。
+
+```shell
+curl -X POST -H 'Content-Type: application/json' -H 'X-Api-Key: <key>' \
+  -d '{"target":"global"}' http://127.0.0.1:8080/api/cache/clear
+```
 
 ## 完整配置示例
 

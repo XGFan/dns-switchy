@@ -1,6 +1,13 @@
 import { useState } from 'preact/hooks'
 import type { Api } from './api'
 
+/** 操作结果提示的状态：ok / error 渲染成提示条，conflict 由保存流程单独处理。 */
+export interface Status {
+  kind: '' | 'ok' | 'error' | 'conflict'
+  msg?: string
+  detail?: string
+}
+
 export function Spinner({ label }: { label?: string }) {
   return (
     <span class="row">

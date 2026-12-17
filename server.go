@@ -239,6 +239,7 @@ func (s *DnsSwitchyServer) httpMux() http.Handler {
 	mux.HandleFunc("/api/config/validate", s.requireAPIKey(s.apiConfigValidateHandler))
 	mux.HandleFunc("/api/config", s.requireAPIKey(s.apiConfigHandler))
 	mux.HandleFunc("/api/stats", s.requireAPIKey(s.apiStatsHandler))
+	mux.HandleFunc("/api/cache/clear", s.requireAPIKey(s.apiCacheClearHandler))
 	mux.Handle("/", spaHandler())
 	return mux
 }

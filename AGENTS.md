@@ -65,7 +65,7 @@ v2fly never downloads during parse: `fetchV2flyList()` serves fresh or stale cac
 
 ### HTTP API and auth
 
-With `http` set, `server.go` serves `/api/query`, `/api/config`, `/api/config/validate`, `/api/stats` (`stats.go`; counters carried across full rebuilds) and the embedded portal (`//go:embed all:web/dist`). Portal queries bypass the cache.
+With `http` set, `server.go` serves `/api/query`, `/api/config`, `/api/config/validate`, `/api/stats` (`stats.go`; counters carried across full rebuilds), `POST /api/cache/clear` (`cache_api.go`; target `global`, or `preloader` + `name` for one preloader — the two never overlap, since a preloader's `TTL()` of -1 keeps its answers out of the global cache) and the embedded portal (`//go:embed all:web/dist`). Portal queries bypass the cache.
 
 - `api_key` (empty by default) gates every `/api/*` route via `X-Api-Key` (`auth.go`); static assets and `/panel.js` stay open. When auth is on it replaces the Origin/Referer same-origin check in `guardWrite`. A whitespace-only `api_key` fails parsing instead of silently disabling auth.
 - The key is snapshotted into `DnsSwitchyServer.apiKey` at `Create()`. Safe because changing `api_key` is a top-level change (full rebuild), while `POST /api/config` only swaps resolvers.

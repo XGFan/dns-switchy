@@ -1,5 +1,6 @@
 import { useState } from 'preact/hooks'
 import { FORWARDISH_TYPES, QUERY_TYPES, RULE_TYPES, type RawResolver } from './resolvers'
+import { ErrorBox, OkBox, type Status } from './ui'
 
 /** extraConfig 的一行编辑态。id 只用于列表 key，让改 key 时输入框不被重建。 */
 interface ExtraRow {
@@ -21,6 +22,10 @@ export interface ResolverFormProps {
   onChange: () => void
   onBack: () => void
   onDelete: () => void
+  /** 这个 resolver 在运行中的配置里是 preloader 时的名字，否则空串（新建、未命名、草稿里刚改成 preloader）。 */
+  runningPreloader: string
+  /** 清空运行中那个 preloader 的缓存；返回 null 表示已转去 key 输入。 */
+  onClearCache: () => Promise<Status | null>
 }
 
 export function ResolverForm(props: ResolverFormProps) {
@@ -31,6 +36,16 @@ export function ResolverForm(props: ResolverFormProps) {
   // 调用方按 resolver id 给本组件加了 key，切换 resolver 会重挂，所以这份初始值
   // 总是对应当前选中的那个 resolver。
   const [extraRows, setExtraRows] = useState<ExtraRow[]>(() => initialExtraRows(r))
+  const [cacheBusy, setCacheBusy] = useState(false)
+  const [cacheStatus, setCacheStatus] = useState<Status>({ kind: '' })
+
+  async function clearCache() {
+    setCacheBusy(true)
+    setCacheStatus({ kind: '' })
+    const s = await props.onClearCache()
+    if (s) setCacheStatus(s)
+    setCacheBusy(false)
+  }
 
   // ── 字段写入：一律原地改 r，保留未知字段与键序 ──
   const setField = (key: string, val: any) => {
@@ -202,7 +217,32 @@ export function ResolverForm(props: ResolverFormProps) {
         <span class="detail-name">{r.name || '(unnamed)'}</span>
         {/* type 是标识不是状态：中性徽章，别占 accent（视觉语言 §9） */}
         <span class="badge">{type}</span>
+        {type === 'preloader' ? (
+          <>
+            <span class="spacer" />
+            <button
+              class="secondary"
+              disabled={!props.runningPreloader || cacheBusy}
+              onClick={() => void clearCache()}
+            >
+              清空缓存
+            </button>
+          </>
+        ) : null}
       </div>
+
+      {type === 'preloader' && !props.runningPreloader ? (
+        <p class="muted tiny">有名字且已保存的 preloader 才能清空缓存。</p>
+      ) : null}
+      {cacheStatus.kind === 'ok' || cacheStatus.kind === 'error' ? (
+        <div class="field">
+          {cacheStatus.kind === 'ok' ? (
+            <OkBox text={cacheStatus.msg || ''} />
+          ) : (
+            <ErrorBox title={cacheStatus.msg || '出错了'} detail={cacheStatus.detail} />
+          )}
+        </div>
+      ) : null}
 
       {type !== 'file' ? (
         <div class="field">

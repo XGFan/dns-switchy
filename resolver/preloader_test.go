@@ -227,6 +227,33 @@ func newCountingPreloader(up *countingUpstream, ttl time.Duration) *Preloader {
 	return &Preloader{Forward: &Forward{Name: "pl", Upstream: up, ttl: ttl, stat: ForwardStat{alive: true}}}
 }
 
+// 清空后再查同一个名字必须重新走上游，且查询时间记录一并清掉（不留 lastHit 残留）。
+func TestPreloaderClearCache(t *testing.T) {
+	up := &countingUpstream{answer: true}
+	pl := newCountingPreloader(up, time.Minute)
+	query := func() {
+		msg := new(dns.Msg)
+		msg.SetQuestion("clear.example.", dns.TypeA)
+		if _, err := pl.Resolve(msg); err != nil {
+			t.Fatalf("Resolve: %v", err)
+		}
+	}
+	query()
+	query()
+	if got := up.calls.Load(); got != 1 {
+		t.Fatalf("upstream calls before clear = %d, want 1 (second query served from cache)", got)
+	}
+
+	pl.ClearCache()
+	if _, ok := pl.lastHit.Load(dns.Question{Name: "clear.example.", Qtype: dns.TypeA, Qclass: dns.ClassINET}); ok {
+		t.Fatal("lastHit entry survived ClearCache")
+	}
+	query()
+	if got := up.calls.Load(); got != 2 {
+		t.Fatalf("upstream calls after clear = %d, want 2", got)
+	}
+}
+
 // 查过的名字不能永久刷新：闲置超过 preloaderIdleTicks 个周期就淘汰，活跃的照常刷新。
 func TestPreloaderRefreshEvictsIdleAndRefreshesActive(t *testing.T) {
 	up := &countingUpstream{answer: true}

@@ -121,6 +121,14 @@ func (pl *Preloader) lastHitOf(q dns.Question) int64 {
 	return 0
 }
 
+// ClearCache 清空本 preloader 的缓存与查询时间记录，之后的查询重新走上游。
+// 正在进行的一轮刷新可能把刚解析完的条目写回：那是新鲜结果，不影响「清空」的语义；
+// 它没有查询时间记录，下一轮刷新时若仍没被查询就按闲置淘汰。
+func (pl *Preloader) ClearCache() {
+	pl.dnsCache.Clear()
+	pl.lastHit.Clear()
+}
+
 type TimeItem struct {
 	ExpiredAt time.Time
 	Item      *dns.Msg
