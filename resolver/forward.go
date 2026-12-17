@@ -2,6 +2,7 @@ package resolver
 
 import (
 	"context"
+	"crypto/x509"
 	"dns-switchy/config"
 	"dns-switchy/util"
 	"errors"
@@ -294,6 +295,10 @@ func NewForward(config *config.ForwardConfig) (*Forward, error) {
 	}, nil
 }
 
+// upstreamRootCAs 是 DoT/DoH/DoH3/DoQ 上游校验证书用的根证书池，nil 即系统根证书。
+// 只有测试会改它，好让上游信任本地测试服务器的自签证书。
+var upstreamRootCAs *x509.CertPool
+
 func createUpStream(upConfig config.UpstreamConfig) (upstream.Upstream, error) {
 	var sr = upstream.StaticResolver{}
 	if upConfig.Config.ServerIP != nil {
@@ -305,6 +310,7 @@ func createUpStream(upConfig config.UpstreamConfig) (upstream.Upstream, error) {
 		Bootstrap: sr,
 		Timeout:   upConfig.Config.Timeout,
 		Logger:    upstreamLogger,
+		RootCAs:   upstreamRootCAs,
 	})
 	return one, e
 }
