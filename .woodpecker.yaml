@@ -4,13 +4,15 @@ when:
 
 steps:
   - name: test
-    image: golang:1.27-alpine
+    # 镜像钉到补丁版本，并与 go.mod 的 go 指令同步升级：Woodpecker 只在本地没有该镜像时才拉取，
+    # 浮动 tag（如 golang:1.27-alpine）可能停在旧补丁版，官方镜像又设了 GOTOOLCHAIN=local，不会自动补工具链。
+    image: golang:1.27.5-alpine
     commands:
       - go vet ./...
       - go test -timeout 3m ./...
 
   - name: build-ipk
-    image: golang:1.27-alpine
+    image: golang:1.27.5-alpine
     commands:
       - apk add --no-cache tar fakeroot gzip bash git python3 upx
       - SHORT_SHA=$(echo $CI_COMMIT_SHA | cut -c1-8)
