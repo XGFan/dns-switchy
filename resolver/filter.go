@@ -16,6 +16,7 @@ func NewFilter(config *config.FilterConfig) (*Mock, error) {
 		return nil, fmt.Errorf("init domain matcher fail: %w", err)
 	}
 	return &Mock{
+		Name:             config.Name,
 		QueryTypeMatcher: queryTypeMatcher,
 		DomainMatcher:    domainMatcher,
 	}, nil

@@ -211,6 +211,9 @@ type SwitchyConfig struct {
 	ApiKey string
 	// QueryLog 控制每条 DNS 查询的日志，缺省 errors。
 	QueryLog QueryLog
+	// RulesetPaths is the sorted, deduplicated set of absolute local paths
+	// referenced via ruleset: directives in this parsed config.
+	RulesetPaths []string
 }
 
 // QueryLog 是查询日志级别：all 每条查询一行；errors 只记解析失败；off 不记。
@@ -288,6 +291,7 @@ type ResolverConfig interface {
 }
 
 type FilterConfig struct {
+	Name      string   `yaml:"name,omitempty"`
 	Rule      []string `yaml:"rule,omitempty"`
 	QueryType []string `yaml:"queryType,omitempty"`
 }
@@ -380,6 +384,7 @@ func ParseConfig(contentReader io.Reader) (*SwitchyConfig, error) {
 		return nil, fmt.Errorf("error parsing config file: %s", err)
 	}
 	resolverConfigs := make([]ResolverConfig, 0, len(_config.Resolvers))
+	rulesets := make(map[string]struct{})
 	for index, resolver := range _config.Resolvers {
 		resolverType, err := extractResolverType(resolver, index)
 		if err != nil {
@@ -407,7 +412,7 @@ func ParseConfig(contentReader io.Reader) (*SwitchyConfig, error) {
 		if err != nil {
 			return nil, fmt.Errorf("marshal resolver type: %s fail, %s", resolverType, err)
 		}
-		if err = normalizeResolverRules(filter, basePath); err != nil {
+		if err = normalizeResolverRules(filter, basePath, rulesets); err != nil {
 			return nil, err
 		}
 		resolverConfigs = append(resolverConfigs, filter)
@@ -433,13 +438,14 @@ func ParseConfig(contentReader io.Reader) (*SwitchyConfig, error) {
 	}
 	warnNftSetTTL(resolverConfigs, _config.TTL)
 	return &SwitchyConfig{
-		Addr:        _config.Addr,
-		TTL:         _config.TTL,
-		Http:        httpConfig,
-		Resolvers:   resolverConfigs,
-		NftSetTable: nftSetTable,
-		ApiKey:      apiKey,
-		QueryLog:    queryLog,
+		Addr:         _config.Addr,
+		TTL:          _config.TTL,
+		Http:         httpConfig,
+		Resolvers:    resolverConfigs,
+		NftSetTable:  nftSetTable,
+		ApiKey:       apiKey,
+		QueryLog:     queryLog,
+		RulesetPaths: sortedSetKeys(rulesets),
 	}, nil
 }
 
@@ -497,7 +503,7 @@ func resolverOwnTTL(rc ResolverConfig) (time.Duration, bool) {
 }
 
 func ParseRule(rules []string) ([]string, error) {
-	parsedRules, err := parseRule(rules, nil, BasePath)
+	parsedRules, err := parseRule(rules, nil, BasePath, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -546,7 +552,7 @@ func inferParseBasePath(contentReader io.Reader) string {
 	return filepath.Dir(absoluteName)
 }
 
-func normalizeResolverRules(resolverConfig ResolverConfig, basePath string) error {
+func normalizeResolverRules(resolverConfig ResolverConfig, basePath string, rulesets map[string]struct{}) error {
 	var (
 		rules  []string
 		assign func([]string)
@@ -575,7 +581,7 @@ func normalizeResolverRules(resolverConfig ResolverConfig, basePath string) erro
 		return nil
 	}
 
-	parsedRules, err := parseRule(rules, nil, basePath)
+	parsedRules, err := parseRule(rules, nil, basePath, rulesets)
 	if err != nil {
 		return err
 	}
@@ -583,7 +589,7 @@ func normalizeResolverRules(resolverConfig ResolverConfig, basePath string) erro
 	return nil
 }
 
-func parseRule(rules []string, visited map[string]struct{}, basePath string) ([]string, error) {
+func parseRule(rules []string, visited map[string]struct{}, basePath string, rulesets map[string]struct{}) ([]string, error) {
 	if visited == nil {
 		visited = make(map[string]struct{})
 	}
@@ -618,12 +624,22 @@ func parseRule(rules []string, visited map[string]struct{}, basePath string) ([]
 				delete(visited, resolvedTarget)
 				return nil, err
 			}
-			nestedParsed, err := parseRule(targetRules, visited, basePath)
+			nestedParsed, err := parseRule(targetRules, visited, basePath, rulesets)
 			delete(visited, resolvedTarget)
 			if err != nil {
 				return nil, err
 			}
 			parsedRules = append(parsedRules, nestedParsed...)
+
+		case "ruleset":
+			absPath, err := resolveRulesetPath(target, basePath)
+			if err != nil {
+				return nil, err
+			}
+			if rulesets != nil {
+				rulesets[absPath] = struct{}{}
+			}
+			parsedRules = append(parsedRules, loadRulesetFile(absPath)...)
 
 		case "v2fly":
 			listName := strings.TrimSpace(target)

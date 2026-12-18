@@ -43,6 +43,10 @@ type ConfigController struct {
 	// applied config, used to diff against external edits without re-reading the
 	// now-changed file. Lazily filled on first successful apply/diff.
 	appliedTopLevel []byte
+	// rulesetPaths holds the absolute local paths referenced by ruleset:
+	// directives in the currently active config. Guarded by mu so validation
+	// calls to config.ParseConfig never pollute the watched set.
+	rulesetPaths []string
 	// server is the currently running server whose resolver chain is swapped on
 	// resolvers-only changes. It is replaced on every full rebuild, so access is
 	// guarded by mu.
@@ -74,6 +78,37 @@ func (c *ConfigController) SetServer(server *DnsSwitchyServer) {
 	c.server = server
 	c.mu.Unlock()
 }
+
+// SetRulesetPaths replaces the watched ruleset path set for the active config.
+func (c *ConfigController) SetRulesetPaths(paths []string) {
+	var cp []string
+	if len(paths) > 0 {
+		cp = make([]string, len(paths))
+		copy(cp, paths)
+	}
+	c.mu.Lock()
+	c.rulesetPaths = cp
+	c.mu.Unlock()
+}
+
+// RulesetPaths returns a copy of the currently active config's ruleset paths.
+func (c *ConfigController) RulesetPaths() []string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if len(c.rulesetPaths) == 0 {
+		return nil
+	}
+	cp := make([]string, len(c.rulesetPaths))
+	copy(cp, c.rulesetPaths)
+	return cp
+}
+
+type namedBytesReader struct {
+	*bytes.Reader
+	name string
+}
+
+func (r namedBytesReader) Name() string { return r.name }
 
 func (c *ConfigController) currentServer() *DnsSwitchyServer {
 	c.mu.Lock()
@@ -195,7 +230,7 @@ func (c *ConfigController) Reload() error {
 	}
 	c.mu.Unlock()
 
-	newConf, err := config.ParseConfig(bytes.NewReader(b))
+	newConf, err := config.ParseConfig(namedBytesReader{Reader: bytes.NewReader(b), name: c.path})
 	if err != nil {
 		return fmt.Errorf("parse reloaded config: %w", err)
 	}
@@ -227,8 +262,35 @@ func (c *ConfigController) Reload() error {
 		if err = srv.SwapResolvers(newConf); err != nil {
 			return err
 		}
+		c.SetRulesetPaths(newConf.RulesetPaths)
 	}
 	c.markAppliedBytes(b)
+	return nil
+}
+
+// ReloadRulesets re-parses the config file and hot-swaps only the resolver
+// chain via SwapResolvers (never triggering a full rebuild or port rebind).
+func (c *ConfigController) ReloadRulesets() error {
+	c.writeMu.Lock()
+	defer c.writeMu.Unlock()
+
+	b, err := c.Load()
+	if err != nil {
+		return fmt.Errorf("read config for ruleset reload: %w", err)
+	}
+	newConf, err := config.ParseConfig(namedBytesReader{Reader: bytes.NewReader(b), name: c.path})
+	if err != nil {
+		return fmt.Errorf("parse config for ruleset reload: %w", err)
+	}
+	srv := c.currentServer()
+	if srv == nil {
+		return fmt.Errorf("ruleset reload: no running server")
+	}
+	log.Printf("ruleset changed, hot-swapping resolvers")
+	if err = srv.SwapResolvers(newConf); err != nil {
+		return err
+	}
+	c.SetRulesetPaths(newConf.RulesetPaths)
 	return nil
 }
 

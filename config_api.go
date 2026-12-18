@@ -161,6 +161,7 @@ func (s *DnsSwitchyServer) handleConfigPost(w http.ResponseWriter, r *http.Reque
 		http.Error(w, "swap resolvers: "+err.Error(), http.StatusInternalServerError)
 		return
 	}
+	s.configCtl.SetRulesetPaths(conf.RulesetPaths)
 	writeJSON(w, http.StatusOK, map[string]interface{}{"ok": true, "version": newVersion})
 }
 

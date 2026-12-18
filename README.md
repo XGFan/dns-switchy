@@ -7,6 +7,7 @@
 - **Resolver 链**：按顺序匹配，第一个命中的 resolver 处理请求
 - **域名规则**：后缀匹配、精确匹配、关键字、正则表达式，支持黑名单
 - **多种上游协议**：UDP、DNS-over-HTTPS (DoH)、DNS-over-TLS (DoT)、DNSCrypt
+- **外部规则集文件**：支持通过 `ruleset:<本地路径>` 引用 Clash/mihomo classical、domain 或纯文本规则文件，按内容哈希每 60 秒自动热替换
 - **v2fly 域名列表**：原生集成 [v2fly/domain-list-community](https://github.com/v2fly/domain-list-community)，自动下载缓存
 - **本地解析**：hosts 文件、dnsmasq 租约文件
 - **全局缓存**：按 resolver 或全局 TTL 缓存响应

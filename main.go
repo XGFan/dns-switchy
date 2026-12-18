@@ -50,6 +50,7 @@ func main() {
 		configChan <- c
 		return nil
 	})
+	controller.SetRulesetPaths(conf.RulesetPaths)
 
 	// The watcher fires controller.Reload() for any external change to the file;
 	// our own writes are skipped by content hash inside Reload.
@@ -70,6 +71,7 @@ func main() {
 		}
 		configChan <- newConfig
 	})
+	newRulesetWatcher(controller.RulesetPaths, controller.ReloadRulesets).Start(retryCtx, rulesetWatchInterval)
 
 	var runningServer *DnsSwitchyServer
 	for newConfig := range configChan {
@@ -85,6 +87,7 @@ func main() {
 		// writes and resolvers-only swaps target the live server.
 		runningServer.configCtl = controller
 		controller.SetServer(runningServer)
+		controller.SetRulesetPaths(newConfig.RulesetPaths)
 	}
 }
 

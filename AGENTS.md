@@ -55,6 +55,7 @@ npm run test:e2e                 # playwright
 YAML is parsed into raw `_SwitchyConfig`, then converted to typed `ResolverConfig`. `parseRule()` expands rules at parse time:
 
 - `include:<path-or-url>` — recursive file/HTTP include with cycle detection.
+- `ruleset:<local-path>` — local rule-provider file (`config/ruleset.go`; YAML `payload:` classical/domain or plain text, no HTTP); missing/parse-error falls back to cached rules or `full:__ruleset_pending__.invalid`, empty yields `full:__ruleset_empty__.invalid`, and `rulesetWatcher` (`ruleset_watch.go`) polls referenced `SwitchyConfig.RulesetPaths` every 60s by SHA-256 content hash and hot-swaps via `SwapResolvers`.
 - `v2fly:<listname>` — v2fly/domain-list-community list: `domain:` becomes suffix match, `full:`/`keyword:`/`regexp:` pass through, `@attr` tags stripped, other prefixes skipped.
 
 v2fly never downloads during parse: `fetchV2flyList()` serves fresh or stale cache (24h TTL by mtime) or, with no cache, a sentinel `full:__v2fly_pending__.invalid` that keeps the resolver from collapsing to accept-all. `StartV2flyRetry` (30s loop) downloads pending lists and triggers a config reload. Cache dir: `$DNS_SWITCHY_CACHE_DIR` → `$HOME/.dns-switchy/cache` (skipped when HOME is `/`, as under OpenWrt procd) → `$TMPDIR/dns-switchy/cache`.

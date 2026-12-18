@@ -41,7 +41,8 @@ resolvers: []            # Resolver 列表，按顺序匹配
 过滤器，拦截匹配的请求并返回空响应（NOERROR，无应答记录）。
 
 ```yaml
-- type: filter
+- name: ad-filter        # 可选，用于日志和 /api/stats
+  type: filter
   queryType:           # 按查询类型过滤，可选
     - TXT
   rule:                # 按域名过滤，可选
@@ -49,6 +50,16 @@ resolvers: []            # Resolver 列表，按顺序匹配
 ```
 
 `rule` 和 `queryType` 同时存在时为 AND 关系，必须都匹配才会拦截。
+
+配合外部规则集屏蔽特定域名的 IPv6 / HTTPS 记录：
+
+```yaml
+- name: no-ipv6
+  type: filter
+  queryType: [AAAA, HTTPS]
+  rule:
+    - ruleset:/path/to/rules.yaml
+```
 
 ### forward
 
@@ -237,6 +248,34 @@ rule:
 ```
 
 本地路径相对于配置文件所在目录。
+
+### ruleset 外部规则集文件
+
+引用由其他程序维护的本地规则文件（如 Clash/mihomo 的 rule-provider 文件），只支持本地路径（相对路径按配置文件所在目录解析），不支持 HTTP 拉取。
+
+```yaml
+rule:
+  - ruleset:/path/to/rules.yaml
+  - ruleset:rules/domains.txt
+```
+
+自动识别三种格式：
+
+1. YAML `payload:` 列表，条目为 classical 规则（`TYPE,VALUE[,参数]`）：
+   - `DOMAIN-SUFFIX,v` → 后缀匹配 `v`
+   - `DOMAIN,v` → `full:v`
+   - `DOMAIN-KEYWORD,v` → `keyword:v`
+   - `DOMAIN-REGEX,v` → `regexp:v`（加载时校验正则，非法的单条跳过并记日志）
+   - 其余类型（如 `SRC-IP-CIDR`、`IP-CIDR`、`IP-CIDR6`、`GEOIP`、`GEOSITE`、`DST-PORT`、`PROCESS-NAME`、`MATCH` 及未知类型）一律跳过
+2. YAML `payload:` 列表，条目为 domain 格式（不含逗号）：`+.example.com`、`.example.com`、`*.example.com` → 后缀匹配 `example.com`；裸域名 `example.com` → `full:example.com`。
+3. 无 `payload:` 键的纯文本：逐行忽略空行和 `#` 注释，每行按上述 1 或 2 的规则解析。
+
+行为说明：
+
+- 每次加载会记录一条日志，包含文件路径、载入条数和跳过条数。
+- 文件缺失或解析失败不会导致配置加载或 API 保存失败：若内存中有上次成功载入的结果则继续沿用并记告警；否则使用哨兵规则 `full:__ruleset_pending__.invalid`，避免规则列表为空时塌缩成匹配所有域名。
+- 文件正常但有效域名规则为 0 条时，使用哨兵规则 `full:__ruleset_empty__.invalid` 并记日志。
+- 后台每 60 秒按内容哈希（SHA-256，不看 mtime）检查当前生效配置引用的规则集文件；内容变化时重新解析配置并通过热替换更新 resolver 链（同时清空全局缓存，不重绑端口）。
 
 ### v2fly 域名列表
 

@@ -13,10 +13,14 @@ type Mock struct {
 	NoCache
 	util.DomainMatcher
 	util.QueryTypeMatcher
+	Name   string
 	Answer string
 }
 
 func (m *Mock) String() string {
+	if m.Name != "" {
+		return m.Name
+	}
 	return fmt.Sprintf("Mock(%s,%s,%s)", m.DomainMatcher, m.QueryTypeMatcher, m.Answer)
 }
 
