@@ -44,9 +44,10 @@ func (w *rulesetWatcher) Seed() {
 }
 
 // Check compares the current content hashes of active ruleset paths against the
-// last observed baseline. Paths removed from getPaths are dropped; newly added
-// paths are recorded without triggering a reload. Only a hash change on an
-// already-tracked path invokes onChange.
+// last observed baseline. Paths removed from getPaths are dropped. A hash change
+// on a tracked path invokes onChange, and so does a path seen for the first
+// time: the file may have changed between the config load that added it and this
+// poll, so its first hash cannot be taken as what the resolvers loaded.
 func (w *rulesetWatcher) Check() bool {
 	paths := w.getPaths()
 	next := make(map[string]string, len(paths))
@@ -57,7 +58,7 @@ func (w *rulesetWatcher) Check() bool {
 	w.mu.Lock()
 	changed := false
 	for p, h := range next {
-		if prev, seen := w.hashes[p]; seen && prev != h {
+		if prev, seen := w.hashes[p]; !seen || prev != h {
 			changed = true
 		}
 	}

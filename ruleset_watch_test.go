@@ -51,6 +51,32 @@ func TestRulesetWatcherContentHashVsMtime(t *testing.T) {
 	}
 }
 
+// A path added after Seed (by a config change) may have been rewritten between
+// the config load and the first poll, so the first poll must reload once.
+func TestRulesetWatcherReloadsNewlyAddedPath(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "rules.yaml")
+	if err := os.WriteFile(path, []byte("payload:\n  - DOMAIN-SUFFIX,b.example.com\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	calls := 0
+	var paths []string
+	w := newRulesetWatcher(func() []string { return paths }, func() error {
+		calls++
+		return nil
+	})
+	w.Seed()
+
+	paths = []string{path}
+	if changed := w.Check(); !changed || calls != 1 {
+		t.Fatalf("first poll of a new path: changed=%v calls=%d, want true / 1", changed, calls)
+	}
+	if changed := w.Check(); changed || calls != 1 {
+		t.Fatalf("steady state: changed=%v calls=%d, want false / 1", changed, calls)
+	}
+}
+
 func TestReloadRulesetsHotSwapsWithoutFullRebuild(t *testing.T) {
 	dir := t.TempDir()
 	rulesetPath := filepath.Join(dir, "rules.yaml")
