@@ -90,12 +90,15 @@
     color var(--joy-duration-fast) var(--joy-ease);
 }
 
+.pico a:focus-visible,
+.pico summary:focus-visible,
 .pico button:focus-visible,
 .pico input:focus-visible,
 .pico select:focus-visible,
-.pico textarea:focus-visible {
+.pico textarea:focus-visible,
+.pico [tabindex]:not([tabindex="-1"]):focus-visible {
   outline: 2px solid var(--joy-focus);
-  outline-offset: 1px;
+  outline-offset: 2px;
 }
 
 /* 表格/列表行内的小号操作按钮（↑ / ↓ / ✕） */
