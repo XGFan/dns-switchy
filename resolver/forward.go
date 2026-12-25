@@ -52,6 +52,10 @@ type Forward struct {
 	breakOnFail bool
 	nftSet      string
 	nftSetTTL   time.Duration
+
+	probeWg     sync.WaitGroup
+	probeCtx    context.Context
+	probeCancel context.CancelFunc
 }
 
 // Alive 报告健康追踪状态（判死后查询直接跳过，见 ForwardStat）。
@@ -68,7 +72,18 @@ func (forward *Forward) NftSetSpec() (set4 string, ttl time.Duration) {
 }
 
 func (forward *Forward) Close() {
-	_ = forward.Upstream.Close()
+	forward.stat.mu.Lock()
+	forward.stat.closed = true
+	cancel := forward.probeCancel
+	forward.stat.mu.Unlock()
+
+	if cancel != nil {
+		cancel()
+	}
+	forward.probeWg.Wait()
+	if forward.Upstream != nil {
+		_ = forward.Upstream.Close()
+	}
 	log.Printf("%s closed", forward)
 }
 
@@ -93,18 +108,34 @@ func (forward *Forward) Resolve(msg *dns.Msg) (*dns.Msg, error) {
 		}
 		return resp, err
 	} else {
-		probe := msg.Copy()
-		go func(probe *dns.Msg) {
-			_, err := forward.Exchange(context.Background(), probe)
-			if changed, alive := forward.stat.checkStatus(err); changed && alive {
-				log.Printf("%s is alive, will cusome", forward.String())
-			}
-		}(probe)
+		if ctx, ok := forward.tryStartProbe(); ok {
+			probe := msg.Copy()
+			go func(probe *dns.Msg) {
+				defer forward.probeWg.Done()
+				_, err := forward.Exchange(ctx, probe)
+				if changed, alive := forward.stat.finishProbe(err); changed && alive {
+					log.Printf("%s is alive, will cusome", forward.String())
+				}
+			}(probe)
+		}
 		if forward.breakOnFail {
 			return nil, fmt.Errorf("%w: %s is dead, skipped", BreakError, forward)
 		}
 		return nil, errors.New(forward.String() + ": too many fail, just skip")
 	}
+}
+
+func (forward *Forward) tryStartProbe() (context.Context, bool) {
+	forward.stat.mu.Lock()
+	defer forward.stat.mu.Unlock()
+	if !forward.stat.tryStartProbeLocked() {
+		return nil, false
+	}
+	if forward.probeCtx == nil {
+		forward.probeCtx, forward.probeCancel = context.WithCancel(context.Background())
+	}
+	forward.probeWg.Add(1)
+	return forward.probeCtx, true
 }
 
 // deadAfterNoSuccess：判死除了连续失败次数，还要求这段时间内没有任何成功。
@@ -115,12 +146,18 @@ func (forward *Forward) Resolve(msg *dns.Msg) (*dns.Msg, error) {
 // 快速失败，不必让每个查询都等满超时（ric 配 10s 超时，单次失败要 20s）。
 const deadAfterNoSuccess = 30 * time.Second
 
+// deadProbeCooldown：上游判死后单次探活失败的冷却间隔，避免上游不可达时持续高频探活。
+const deadProbeCooldown = 5 * time.Second
+
 type ForwardStat struct {
 	mu           sync.Mutex
 	alive        bool
 	failCount    int
 	successCount int
 	lastSuccess  time.Time
+	probing      bool
+	nextProbeAt  time.Time
+	closed       bool
 	now          func() time.Time // 单测注入；nil 用 time.Now
 }
 
@@ -143,11 +180,37 @@ func (stat *ForwardStat) snapshot() (alive bool, failCount int, successCount int
 	return stat.alive, stat.failCount, stat.successCount
 }
 
+func (stat *ForwardStat) tryStartProbeLocked() bool {
+	if stat.alive || stat.closed || stat.probing {
+		return false
+	}
+	if !stat.nextProbeAt.IsZero() && stat.clock().Before(stat.nextProbeAt) {
+		return false
+	}
+	stat.probing = true
+	return true
+}
+
 func (stat *ForwardStat) checkStatus(e error) (changed bool, alive bool) {
 	stat.mu.Lock()
 	defer stat.mu.Unlock()
+	return stat.checkStatusLocked(e, stat.clock())
+}
 
+func (stat *ForwardStat) finishProbe(e error) (changed bool, alive bool) {
+	stat.mu.Lock()
+	defer stat.mu.Unlock()
 	now := stat.clock()
+	stat.probing = false
+	if e != nil {
+		stat.nextProbeAt = now.Add(deadProbeCooldown)
+	} else {
+		stat.nextProbeAt = time.Time{}
+	}
+	return stat.checkStatusLocked(e, now)
+}
+
+func (stat *ForwardStat) checkStatusLocked(e error, now time.Time) (changed bool, alive bool) {
 	if e == nil {
 		stat.lastSuccess = now
 	}
@@ -158,6 +221,7 @@ func (stat *ForwardStat) checkStatus(e error) (changed bool, alive bool) {
 				stat.failCount = 0
 				stat.successCount = 0
 				stat.alive = false
+				stat.nextProbeAt = time.Time{}
 				changed = true
 			}
 		} else {
@@ -172,6 +236,7 @@ func (stat *ForwardStat) checkStatus(e error) (changed bool, alive bool) {
 				stat.failCount = 0
 				stat.successCount = 0
 				stat.alive = true
+				stat.nextProbeAt = time.Time{}
 				changed = true
 			}
 		}

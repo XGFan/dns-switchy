@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -334,5 +335,338 @@ func TestUpstreamLoggerDropsOnlyExchangeResult(t *testing.T) {
 	l.With("k", "v").Warn("bootstrap failed")
 	if !strings.Contains(buf.String(), "bootstrap failed") || !strings.Contains(buf.String(), "k=v") {
 		t.Fatalf("other logs must pass through, got %q", buf.String())
+	}
+}
+
+type controlledProbeUpstream struct {
+	entered     chan struct{}
+	release     chan error
+	honorCtx    bool
+	calls       atomic.Int32
+	inFlight    atomic.Int32
+	maxInFlight atomic.Int32
+	closed      atomic.Int32
+	badClose    atomic.Int32
+	ctxCanceled atomic.Int32
+}
+
+func (u *controlledProbeUpstream) Exchange(ctx context.Context, msg *dns.Msg) (*dns.Msg, error) {
+	u.calls.Add(1)
+	cur := u.inFlight.Add(1)
+	for {
+		prev := u.maxInFlight.Load()
+		if cur <= prev || u.maxInFlight.CompareAndSwap(prev, cur) {
+			break
+		}
+	}
+	defer u.inFlight.Add(-1)
+
+	select {
+	case u.entered <- struct{}{}:
+	default:
+	}
+
+	var err error
+	if u.honorCtx {
+		select {
+		case err = <-u.release:
+		case <-ctx.Done():
+			u.ctxCanceled.Store(1)
+			return nil, ctx.Err()
+		}
+	} else {
+		err = <-u.release
+	}
+	if err != nil {
+		return nil, err
+	}
+	resp := new(dns.Msg)
+	resp.SetReply(msg)
+	return resp, nil
+}
+
+func (*controlledProbeUpstream) Address() string { return "controlled-probe" }
+
+func (u *controlledProbeUpstream) Close() error {
+	if u.inFlight.Load() > 0 {
+		u.badClose.Store(1)
+	}
+	u.closed.Store(1)
+	return nil
+}
+
+func waitForProbeIdle(t *testing.T, stat *ForwardStat) {
+	t.Helper()
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		stat.mu.Lock()
+		probing := stat.probing
+		stat.mu.Unlock()
+		if !probing {
+			return
+		}
+		time.Sleep(time.Millisecond)
+	}
+	t.Fatal("ForwardStat.probing stayed true after probe completed")
+}
+
+func TestForwardDeadProbeBoundedAndCooldown(t *testing.T) {
+	var clockMu sync.Mutex
+	now := time.Unix(1_000_000, 0)
+	readNow := func() time.Time {
+		clockMu.Lock()
+		defer clockMu.Unlock()
+		return now
+	}
+	advance := func(d time.Duration) {
+		clockMu.Lock()
+		now = now.Add(d)
+		clockMu.Unlock()
+	}
+
+	up := &controlledProbeUpstream{
+		entered:  make(chan struct{}, 16),
+		release:  make(chan error),
+		honorCtx: true,
+	}
+	forward := &Forward{
+		Name:     "test-forward-probe-bounded",
+		Upstream: up,
+		stat:     ForwardStat{alive: false, now: readNow},
+	}
+	defer forward.Close()
+
+	// A burst of concurrent dead-path queries must spawn at most one probe goroutine.
+	const burst = 100
+	start := make(chan struct{})
+	var wg sync.WaitGroup
+	errCh := make(chan error, burst)
+	for i := 0; i < burst; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			<-start
+			resp, err := forward.Resolve(newForwardTestMsg("example.com"))
+			if resp != nil {
+				errCh <- errors.New("expected nil response on dead path")
+				return
+			}
+			if err == nil {
+				errCh <- errors.New("expected skip error on dead path")
+				return
+			}
+		}()
+	}
+	close(start)
+	wg.Wait()
+	close(errCh)
+	for err := range errCh {
+		t.Fatal(err)
+	}
+
+	select {
+	case <-up.entered:
+	case <-time.After(2 * time.Second):
+		t.Fatal("expected first dead-path probe to start")
+	}
+	if got := up.calls.Load(); got != 1 {
+		t.Fatalf("probe calls during burst = %d, want 1", got)
+	}
+	if got := up.maxInFlight.Load(); got != 1 {
+		t.Fatalf("max in-flight probes = %d, want 1", got)
+	}
+
+	// Failing the probe triggers the post-failure cooldown.
+	up.release <- errors.New("dial timeout")
+	waitForProbeIdle(t, &forward.stat)
+
+	_, _ = forward.Resolve(newForwardTestMsg("example.com"))
+	if got := up.calls.Load(); got != 1 {
+		t.Fatalf("probe calls immediately after failure = %d, want 1 (cooldown active)", got)
+	}
+
+	advance(deadProbeCooldown - time.Millisecond)
+	_, _ = forward.Resolve(newForwardTestMsg("example.com"))
+	if got := up.calls.Load(); got != 1 {
+		t.Fatalf("probe calls before cooldown elapsed = %d, want 1", got)
+	}
+
+	// Once cooldown elapses, the next dead-path query launches a new probe.
+	advance(time.Millisecond)
+	_, _ = forward.Resolve(newForwardTestMsg("example.com"))
+	select {
+	case <-up.entered:
+	case <-time.After(2 * time.Second):
+		t.Fatal("expected probe after cooldown elapsed")
+	}
+	if got := up.calls.Load(); got != 2 {
+		t.Fatalf("probe calls after cooldown = %d, want 2", got)
+	}
+
+	// Successful probes do not trigger cooldown, so 5 consecutive successes recover without advancing the clock.
+	up.release <- nil
+	waitForForwardStat(t, &forward.stat, false, 0, 1)
+
+	for i := 2; i <= 5; i++ {
+		_, _ = forward.Resolve(newForwardTestMsg("example.com"))
+		select {
+		case <-up.entered:
+		case <-time.After(2 * time.Second):
+			t.Fatalf("expected recovery probe %d to start immediately", i)
+		}
+		up.release <- nil
+		if i < 5 {
+			waitForForwardStat(t, &forward.stat, false, 0, i)
+		} else {
+			waitForForwardStat(t, &forward.stat, true, 0, 0)
+		}
+	}
+}
+
+func TestForwardCloseCancelsAndDrainsDeadProbe(t *testing.T) {
+	t.Run("cancels_probe_ctx_and_blocks_new_probes", func(t *testing.T) {
+		up := &controlledProbeUpstream{
+			entered:  make(chan struct{}, 4),
+			release:  make(chan error),
+			honorCtx: true,
+		}
+		forward := &Forward{
+			Name:     "test-forward-close-cancel",
+			Upstream: up,
+			stat:     ForwardStat{alive: false},
+		}
+
+		_, err := forward.Resolve(newForwardTestMsg("example.com"))
+		if err == nil {
+			t.Fatal("Resolve() error = nil on dead path, want skip error")
+		}
+		select {
+		case <-up.entered:
+		case <-time.After(2 * time.Second):
+			t.Fatal("probe did not enter Exchange")
+		}
+
+		forward.Close()
+
+		if up.ctxCanceled.Load() != 1 {
+			t.Fatal("Forward.Close() did not cancel in-flight probe context")
+		}
+		if up.badClose.Load() != 0 {
+			t.Fatal("Upstream.Close() ran while probe Exchange was still in flight")
+		}
+		if up.closed.Load() != 1 {
+			t.Fatal("Upstream.Close() was not called")
+		}
+
+		// Post-close dead-path queries must not launch new probes.
+		_, _ = forward.Resolve(newForwardTestMsg("example.com"))
+		if got := up.calls.Load(); got != 1 {
+			t.Fatalf("probe calls after Close = %d, want 1", got)
+		}
+	})
+
+	t.Run("waits_for_in_flight_probe_before_closing_upstream", func(t *testing.T) {
+		up := &controlledProbeUpstream{
+			entered:  make(chan struct{}, 4),
+			release:  make(chan error),
+			honorCtx: false,
+		}
+		forward := &Forward{
+			Name:     "test-forward-close-drain",
+			Upstream: up,
+			stat:     ForwardStat{alive: false},
+		}
+
+		_, _ = forward.Resolve(newForwardTestMsg("example.com"))
+		select {
+		case <-up.entered:
+		case <-time.After(2 * time.Second):
+			t.Fatal("probe did not enter Exchange")
+		}
+
+		closeDone := make(chan struct{})
+		go func() {
+			forward.Close()
+			close(closeDone)
+		}()
+
+		select {
+		case <-closeDone:
+			t.Fatal("Forward.Close() returned before in-flight probe exited")
+		case <-time.After(50 * time.Millisecond):
+		}
+		if up.closed.Load() != 0 {
+			t.Fatal("Upstream.Close() called while probe was still blocked")
+		}
+
+		up.release <- errors.New("probe done")
+		select {
+		case <-closeDone:
+		case <-time.After(2 * time.Second):
+			t.Fatal("Forward.Close() did not return after probe finished")
+		}
+		if up.badClose.Load() != 0 {
+			t.Fatal("Upstream.Close() ran while probe Exchange was still in flight")
+		}
+		if up.closed.Load() != 1 {
+			t.Fatal("Upstream.Close() was not called")
+		}
+	})
+
+	t.Run("concurrent_resolve_and_close_no_race", func(t *testing.T) {
+		for iter := 0; iter < 20; iter++ {
+			up := &controlledProbeUpstream{
+				entered:  make(chan struct{}, 4),
+				release:  make(chan error),
+				honorCtx: true,
+			}
+			forward := &Forward{
+				Name:     "test-forward-close-race",
+				Upstream: up,
+				stat:     ForwardStat{alive: false},
+			}
+
+			start := make(chan struct{})
+			var wg sync.WaitGroup
+			for i := 0; i < 16; i++ {
+				wg.Add(1)
+				go func() {
+					defer wg.Done()
+					<-start
+					_, _ = forward.Resolve(newForwardTestMsg("example.com"))
+				}()
+			}
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				<-start
+				forward.Close()
+			}()
+			close(start)
+			wg.Wait()
+
+			if up.badClose.Load() != 0 {
+				t.Fatalf("iter %d: Upstream.Close() ran while probe Exchange was still in flight", iter)
+			}
+			if up.closed.Load() != 1 {
+				t.Fatalf("iter %d: Upstream.Close() was not called", iter)
+			}
+		}
+	})
+}
+
+func BenchmarkDeadUpstreamResolve(b *testing.B) {
+	forward := &Forward{
+		Name:     "bench-dead-forward",
+		Upstream: testForwardErrUpstream{err: errors.New("boom")},
+		stat:     ForwardStat{alive: false},
+	}
+	defer forward.Close()
+
+	msg := newForwardTestMsg("example.com")
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		_, _ = forward.Resolve(msg)
 	}
 }
