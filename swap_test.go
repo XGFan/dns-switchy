@@ -200,3 +200,74 @@ func TestSwapResolversBuildFailureLeavesRunningStateUntouched(t *testing.T) {
 		t.Fatal("active generation changed on failed swap")
 	}
 }
+
+// TestGenerationZeroAndReacquireBeforeSwapDoesNotCloseEarly verifies that a
+// generation whose reference count drops to zero and rises again before a swap
+// is not closed while the second query remains in flight, and closes exactly
+// once when that query completes.
+func TestGenerationZeroAndReacquireBeforeSwapDoesNotCloseEarly(t *testing.T) {
+	res := &closeCountingResolver{answerIP: "10.0.0.1"}
+	server := newServerForTest([]resolver.DnsResolver{res})
+
+	// First acquire/release drops refcount back to 0 while not retired.
+	gen1 := server.acquireGen()
+	server.releaseGen(gen1)
+	if c := res.closeCount(); c != 0 {
+		t.Fatalf("active generation closed when refcount dropped to 0 before swap (close=%d)", c)
+	}
+
+	// Second query acquires the same generation and stays in flight across a swap.
+	gen2 := server.acquireGen()
+	if gen2 != gen1 {
+		t.Fatal("expected to reacquire the same active generation before swap")
+	}
+
+	newRes := &closeCountingResolver{answerIP: "20.0.0.2"}
+	if err := server.swapToResolvers([]resolver.DnsResolver{newRes}); err != nil {
+		t.Fatalf("swap fail: %v", err)
+	}
+	if c := res.closeCount(); c != 0 {
+		t.Fatalf("old generation closed while reacquired query is in flight (close=%d)", c)
+	}
+
+	// Releasing the in-flight query must close the retired generation exactly once.
+	server.releaseGen(gen2)
+	if c := res.closeCount(); c != 1 {
+		t.Fatalf("old generation close count = %d, want exactly 1", c)
+	}
+}
+
+func BenchmarkAcquireReleaseGen_Parallel(b *testing.B) {
+	server := newServerForTest([]resolver.DnsResolver{&closeCountingResolver{answerIP: "1.1.1.1"}})
+	b.ResetTimer()
+	b.RunParallel(func(pb *testing.PB) {
+		for pb.Next() {
+			gen := server.acquireGen()
+			server.releaseGen(gen)
+		}
+	})
+}
+
+func BenchmarkResolveOnly_NoCache_Parallel(b *testing.B) {
+	res := &testResolver{
+		acceptFn: func(*dns.Msg) bool { return true },
+		resolveFn: func(msg *dns.Msg) (*dns.Msg, error) {
+			return makeAResponse(msg, "1.1.1.1"), nil
+		},
+		ttl: -1,
+	}
+	server := newServerForTest([]resolver.DnsResolver{res})
+	b.ResetTimer()
+	b.RunParallel(func(pb *testing.PB) {
+		wire := newCaptureDNSResponseWriter()
+		q := makeQuery("bench.example.", dns.TypeA)
+		writer := &DnsWriter{
+			writer:   wire,
+			msg:      q,
+			queryLog: config.QueryLogOff,
+		}
+		for pb.Next() {
+			server.resolveOnly(writer, q)
+		}
+	})
+}

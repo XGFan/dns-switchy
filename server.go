@@ -53,18 +53,24 @@ func printRuntimeInfo() {
 	}
 }
 
+// genRetiredBit is set in resolverGen.state once installGen swaps the
+// generation out. The lower 62 bits hold the active reference count so a zero
+// resolverGen represents 0 in-flight queries and not retired.
+const genRetiredBit = int64(1) << 62
+
 // resolverGen is one generation of the resolver chain. The query path snapshots
 // the active generation once and uses it end-to-end. When a generation is
 // retired (replaced by a swap) it is only closed after the last in-flight query
-// releases it (inUse drops to 0). closeOnce guards against the double-close that
-// would otherwise corrupt non-idempotent Forward.Close (forward.go:38).
+// releases it (state drops to genRetiredBit). closeOnce guards against the
+// double-close that would otherwise corrupt non-idempotent Forward.Close
+// (forward.go:38).
 type resolverGen struct {
 	resolvers []resolver.DnsResolver
-	// inUse counts in-flight queries holding this generation. It is incremented
-	// under genMu.RLock (acquire) and decremented/read under genMu.Lock
-	// (release/swap); atomic ops keep the concurrent RLock increments safe.
-	inUse     atomic.Int64
-	retired   bool
+	// state packs the active reference count (lower 62 bits) and genRetiredBit.
+	// acquireGen increments state under genMu.RLock; installGen sets
+	// genRetiredBit after swapping s.gen under genMu.Lock; releaseGen
+	// decrements state lock-free and closes when state reaches genRetiredBit.
+	state     atomic.Int64
 	closeOnce sync.Once
 }
 
@@ -82,7 +88,7 @@ type DnsSwitchyServer struct {
 	tcpServer  *dns.Server
 	httpServer *http.Server
 	gen        atomic.Pointer[resolverGen]
-	genMu      sync.RWMutex // protects gen.inUse / gen.retired
+	genMu      sync.RWMutex // synchronizes acquireGen (RLock) with installGen pointer swap (Lock)
 	dnsCache   util.Cache
 	nftWriter  nftset.Writer
 	configCtl  *ConfigController // nil when the config editor API is not wired (e.g. unit tests)
@@ -98,29 +104,26 @@ type DnsSwitchyServer struct {
 }
 
 // acquireGen pins the active resolver generation for the duration of a query.
-// The RLock spans "load pointer + inUse++" so the increment lands on the same
-// generation that was loaded, closing the load-then-increment race.
+// The RLock spans "load pointer + state++" so the increment lands on the same
+// generation that was loaded, closing the load-then-increment race against
+// installGen.
 func (s *DnsSwitchyServer) acquireGen() *resolverGen {
 	s.genMu.RLock()
 	gen := s.gen.Load()
 	if gen != nil {
-		gen.inUse.Add(1)
+		gen.state.Add(1)
 	}
 	s.genMu.RUnlock()
 	return gen
 }
 
-// releaseGen drops a query's reference to a generation and closes it if it is
-// both retired and no longer referenced.
+// releaseGen drops a query's reference to a generation lock-free and closes it
+// if it is both retired and no longer referenced.
 func (s *DnsSwitchyServer) releaseGen(gen *resolverGen) {
 	if gen == nil {
 		return
 	}
-	s.genMu.Lock()
-	remaining := gen.inUse.Add(-1)
-	shouldClose := gen.retired && remaining == 0
-	s.genMu.Unlock()
-	if shouldClose {
+	if gen.state.Add(-1) == genRetiredBit {
 		gen.closeAll()
 	}
 }
@@ -151,13 +154,8 @@ func (s *DnsSwitchyServer) installGen(newR []resolver.DnsResolver) {
 	s.genMu.Lock()
 	old := s.gen.Load()
 	s.gen.Store(newGen)
-	var closeOld bool
-	if old != nil {
-		old.retired = true
-		closeOld = old.inUse.Load() == 0
-	}
 	s.genMu.Unlock()
-	if old != nil && closeOld {
+	if old != nil && old.state.Add(genRetiredBit) == genRetiredBit {
 		old.closeAll()
 	}
 }
