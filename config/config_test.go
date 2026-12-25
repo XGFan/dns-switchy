@@ -809,3 +809,93 @@ resolvers:
 		t.Fatalf("expected nftset_ttl warning mentioning the dedup window, got log: %q", buf.String())
 	}
 }
+
+func TestParseConfigNftSetValidation(t *testing.T) {
+	t.Run("accepts valid set names and trimmed table spec", func(t *testing.T) {
+		parsed, err := ParseConfig(strings.NewReader(`
+addr: ":1053"
+nftset_table: "  inet fw4  "
+resolvers:
+  - type: file
+    fileType: host
+    location: system
+    nftset: corp4
+  - type: forward
+    name: bypass
+    url: 114.114.114.114
+    nftset: lan_bypass-1
+  - type: preloader
+    name: pre
+    url: 1.1.1.1
+    nftset: ""
+`))
+		if err != nil {
+			t.Fatalf("ParseConfig() error = %v, want nil", err)
+		}
+		if parsed.NftSetTable != "inet fw4" {
+			t.Errorf("NftSetTable = %q, want %q", parsed.NftSetTable, "inet fw4")
+		}
+	})
+
+	invalidSets := []struct {
+		name string
+		val  string
+	}{
+		{name: "semicolon", val: `"marker_set; # inert_comment"`},
+		{name: "newline", val: `"corp4\nflush ruleset"`},
+		{name: "space", val: `"corp4 extra"`},
+		{name: "quotes", val: `'corp"4'`},
+		{name: "braces", val: `"corp4{1}"`},
+		{name: "leading_flag", val: `"-f"`},
+		{name: "whitespace_only", val: `"   "`},
+	}
+
+	resolverTemplates := []struct {
+		kind string
+		yaml string
+	}{
+		{
+			kind: "file",
+			yaml: "addr: \":1053\"\nresolvers:\n  - type: file\n    fileType: host\n    location: system\n    nftset: %s\n",
+		},
+		{
+			kind: "forward",
+			yaml: "addr: \":1053\"\nresolvers:\n  - type: forward\n    name: f\n    url: 1.1.1.1\n    nftset: %s\n",
+		},
+		{
+			kind: "preloader",
+			yaml: "addr: \":1053\"\nresolvers:\n  - type: preloader\n    name: p\n    url: 1.1.1.1\n    nftset: %s\n",
+		},
+	}
+
+	for _, tmpl := range resolverTemplates {
+		for _, tc := range invalidSets {
+			t.Run(tmpl.kind+"/"+tc.name, func(t *testing.T) {
+				raw := strings.Replace(tmpl.yaml, "%s", tc.val, 1)
+				if _, err := ParseConfig(strings.NewReader(raw)); err == nil {
+					t.Fatalf("ParseConfig(%s nftset=%s) error = nil, want error", tmpl.kind, tc.val)
+				}
+			})
+		}
+	}
+
+	invalidTables := []struct {
+		name string
+		val  string
+	}{
+		{name: "missing_table", val: `"inet"`},
+		{name: "unknown_family", val: `"bogus fw4"`},
+		{name: "semicolon", val: `"inet fw4; flush ruleset"`},
+		{name: "extra_space", val: `"inet  fw4"`},
+		{name: "leading_flag", val: `"inet -f"`},
+		{name: "newline", val: `"inet fw4\nflush ruleset"`},
+	}
+	for _, tc := range invalidTables {
+		t.Run("table/"+tc.name, func(t *testing.T) {
+			raw := "addr: \":1053\"\nnftset_table: " + tc.val + "\nresolvers:\n  - type: forward\n    name: f\n    url: 1.1.1.1\n"
+			if _, err := ParseConfig(strings.NewReader(raw)); err == nil {
+				t.Fatalf("ParseConfig(nftset_table=%s) error = nil, want error", tc.val)
+			}
+		})
+	}
+}

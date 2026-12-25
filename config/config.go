@@ -415,6 +415,11 @@ func ParseConfig(contentReader io.Reader) (*SwitchyConfig, error) {
 		if err = normalizeResolverRules(filter, basePath, rulesets); err != nil {
 			return nil, err
 		}
+		if spec, ok := nftSetSpecOf(filter); ok && spec.NftSet != "" {
+			if err := nftset.ValidateSetName(spec.NftSet); err != nil {
+				return nil, fmt.Errorf("resolver[%d]: %w", index, err)
+			}
+		}
 		resolverConfigs = append(resolverConfigs, filter)
 	}
 	httpConfig, err := ParseHttpAddr(_config.Http)
@@ -424,6 +429,9 @@ func ParseConfig(contentReader io.Reader) (*SwitchyConfig, error) {
 	nftSetTable := strings.TrimSpace(_config.NftSetTable)
 	if nftSetTable == "" {
 		nftSetTable = DefaultNftSetTable
+	}
+	if err := nftset.ValidateTableSpec(nftSetTable); err != nil {
+		return nil, err
 	}
 	// 写了 api_key 但内容全是空白：拒绝启动，而不是静默按「不鉴权」跑。
 	// 这两件事外观几乎一样（配置里明明有 api_key），后果却相反——一个是锁门，

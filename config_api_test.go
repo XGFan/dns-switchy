@@ -391,6 +391,85 @@ func TestConfigPostThroughRunningServerDoesNotDeadlock(t *testing.T) {
 	}
 }
 
+func TestConfigAPINftSetValidation(t *testing.T) {
+	t.Run("accepts valid nftset names", func(t *testing.T) {
+		server, _, _ := newConfigEditorServer(t)
+		ts := httptest.NewServer(server.httpMux())
+		defer ts.Close()
+
+		version := getVersion(t, ts)
+		payload, _ := json.Marshal(map[string]interface{}{
+			"version": version,
+			"resolvers": []map[string]interface{}{
+				{"type": "file", "fileType": "host", "location": "system", "refreshInterval": "10m", "nftset": "corp4"},
+				{"type": "forward", "name": "bypass", "url": "8.8.8.8", "rule": []string{"example.com"}, "nftset": "lan_bypass-1"},
+			},
+		})
+		resp := doJSON(t, ts, http.MethodPost, "/api/config", string(payload), nil)
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("POST /api/config valid nftset status = %d, want 200; body=%s", resp.StatusCode, readAll(t, resp))
+		}
+	})
+
+	badNames := []struct {
+		name  string
+		value string
+	}{
+		{name: "marker_semicolon", value: "marker_set; # inert_comment"},
+		{name: "newline", value: "corp4\nflush ruleset"},
+		{name: "space", value: "corp4 extra"},
+		{name: "quotes", value: `corp"4`},
+		{name: "braces", value: "corp4{1}"},
+		{name: "leading_flag", value: "-f"},
+	}
+
+	for _, tc := range badNames {
+		t.Run("rejects/"+tc.name, func(t *testing.T) {
+			server, _, path := newConfigEditorServer(t)
+			before, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatalf("read initial config: %v", err)
+			}
+			ts := httptest.NewServer(server.httpMux())
+			defer ts.Close()
+
+			version := getVersion(t, ts)
+			payload, _ := json.Marshal(map[string]interface{}{
+				"version": version,
+				"resolvers": []map[string]interface{}{
+					{
+						"type":            "file",
+						"fileType":        "host",
+						"location":        "system",
+						"refreshInterval": "10m",
+						"extraContent":    "1.2.3.4 canary.test\n",
+						"nftset":          tc.value,
+					},
+				},
+			})
+
+			for _, endpoint := range []string{"/api/config/validate", "/api/config"} {
+				resp := doJSON(t, ts, http.MethodPost, endpoint, string(payload), nil)
+				body := readAll(t, resp)
+				if resp.StatusCode != http.StatusBadRequest && resp.StatusCode != http.StatusConflict {
+					t.Fatalf("POST %s (%s) status = %d, want 400 or 409; body=%s", endpoint, tc.name, resp.StatusCode, body)
+				}
+				if !strings.Contains(body, "nftset") {
+					t.Fatalf("POST %s (%s) body = %s, want error mentioning nftset", endpoint, tc.name, body)
+				}
+			}
+
+			after, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatalf("read config after rejected write: %v", err)
+			}
+			if !bytes.Equal(before, after) {
+				t.Fatalf("config file was modified despite invalid nftset %q", tc.value)
+			}
+		})
+	}
+}
+
 func readAll(t *testing.T, resp *http.Response) string {
 	t.Helper()
 	defer resp.Body.Close()

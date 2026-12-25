@@ -26,9 +26,60 @@ type execWriter struct {
 	run   runner
 }
 
+// isValidNftIdent reports whether s matches ^[A-Za-z_][A-Za-z0-9_-]{0,63}$.
+func isValidNftIdent(s string) bool {
+	if len(s) == 0 || len(s) > 64 {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		isLetter := (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z')
+		if i == 0 {
+			if !isLetter && c != '_' {
+				return false
+			}
+			continue
+		}
+		isDigit := c >= '0' && c <= '9'
+		if !isLetter && !isDigit && c != '_' && c != '-' {
+			return false
+		}
+	}
+	return true
+}
+
+// ValidateSetName checks that name is a valid nftables set identifier
+// matching ^[A-Za-z_][A-Za-z0-9_-]{0,63}$.
+func ValidateSetName(name string) error {
+	if !isValidNftIdent(name) {
+		return fmt.Errorf("invalid nftset name %q: must match ^[A-Za-z_][A-Za-z0-9_-]{0,63}$", name)
+	}
+	return nil
+}
+
+// ValidateTableSpec checks that table has the form "<family> <table_name>"
+// where <family> is an allowlisted nftables address family and <table_name>
+// is a valid nftables identifier.
+func ValidateTableSpec(table string) error {
+	family, name, ok := strings.Cut(table, " ")
+	if !ok {
+		return fmt.Errorf("invalid nftset_table %q: expected \"<family> <table>\"", table)
+	}
+	switch family {
+	case "inet", "ip", "ip6", "bridge", "arp", "netdev":
+	default:
+		return fmt.Errorf("invalid nftset_table %q: unsupported family %q", table, family)
+	}
+	if !isValidNftIdent(name) {
+		return fmt.Errorf("invalid nftset_table %q: table name must match ^[A-Za-z_][A-Za-z0-9_-]{0,63}$", table)
+	}
+	return nil
+}
+
 // NewExecWriter 返回调用系统 nft 命令的 Writer。
 // table 形如 "inet fw4"；空则默认 "inet fw4"。
 func NewExecWriter(table string) Writer {
+	table = strings.TrimSpace(table)
 	if table == "" {
 		table = "inet fw4"
 	}
@@ -70,6 +121,12 @@ func buildElementSpec(ips []net.IP, ttl time.Duration) string {
 
 // Add 把 ips 写入 table 下的 set 集合。空 ips 直接返回 nil。
 func (w *execWriter) Add(ctx context.Context, set string, ips []net.IP, ttl time.Duration) error {
+	if err := ValidateTableSpec(w.table); err != nil {
+		return err
+	}
+	if err := ValidateSetName(set); err != nil {
+		return err
+	}
 	if len(ips) == 0 {
 		return nil
 	}

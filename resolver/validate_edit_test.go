@@ -99,3 +99,90 @@ func TestStrictValidateForEditRejectsForwardWithNoUpstream(t *testing.T) {
 		t.Fatalf("StrictValidateForEdit() error = %v, want substring %q", err, "no upstream")
 	}
 }
+
+func TestStrictValidateForEditNftSetValidation(t *testing.T) {
+	t.Run("accepts valid nftset and nftset_table", func(t *testing.T) {
+		err := StrictValidateForEdit(&config.SwitchyConfig{
+			NftSetTable: "inet fw4",
+			Resolvers: []config.ResolverConfig{
+				&config.FileConfig{Location: "system", FileType: "host", NftSetConfig: config.NftSetConfig{NftSet: "corp4"}},
+				&config.ForwardConfig{
+					Name:           "ok-fwd",
+					UpstreamConfig: config.UpstreamConfig{Url: "127.0.0.1:53"},
+					NftSetConfig:   config.NftSetConfig{NftSet: "lan_bypass-1"},
+				},
+				&config.PreloaderConfig{
+					ForwardConfig: config.ForwardConfig{
+						Name:           "ok-pre",
+						UpstreamConfig: config.UpstreamConfig{Url: "127.0.0.1:53"},
+						NftSetConfig:   config.NftSetConfig{NftSet: "_set0"},
+					},
+				},
+			},
+		})
+		if err != nil {
+			t.Fatalf("StrictValidateForEdit() error = %v, want nil", err)
+		}
+	})
+
+	cases := []struct {
+		name string
+		cfg  *config.SwitchyConfig
+	}{
+		{
+			name: "file invalid nftset",
+			cfg: &config.SwitchyConfig{
+				Resolvers: []config.ResolverConfig{
+					&config.FileConfig{
+						Location:     "system",
+						FileType:     "host",
+						NftSetConfig: config.NftSetConfig{NftSet: "marker_set; # inert_comment"},
+					},
+				},
+			},
+		},
+		{
+			name: "forward invalid nftset",
+			cfg: &config.SwitchyConfig{
+				Resolvers: []config.ResolverConfig{
+					&config.ForwardConfig{
+						Name:           "bad-fwd",
+						UpstreamConfig: config.UpstreamConfig{Url: "127.0.0.1:53"},
+						NftSetConfig:   config.NftSetConfig{NftSet: "-f"},
+					},
+				},
+			},
+		},
+		{
+			name: "preloader invalid nftset",
+			cfg: &config.SwitchyConfig{
+				Resolvers: []config.ResolverConfig{
+					&config.PreloaderConfig{
+						ForwardConfig: config.ForwardConfig{
+							Name:           "bad-pre",
+							UpstreamConfig: config.UpstreamConfig{Url: "127.0.0.1:53"},
+							NftSetConfig:   config.NftSetConfig{NftSet: "bad\nset"},
+						},
+					},
+				},
+			},
+		},
+		{
+			name: "invalid nftset_table",
+			cfg: &config.SwitchyConfig{
+				NftSetTable: "inet fw4; flush ruleset",
+				Resolvers: []config.ResolverConfig{
+					&config.FileConfig{Location: "system", FileType: "host"},
+				},
+			},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if err := StrictValidateForEdit(tc.cfg); err == nil {
+				t.Fatalf("StrictValidateForEdit(%s) error = nil, want error", tc.name)
+			}
+		})
+	}
+}

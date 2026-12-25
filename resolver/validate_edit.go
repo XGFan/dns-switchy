@@ -2,6 +2,7 @@ package resolver
 
 import (
 	"dns-switchy/config"
+	"dns-switchy/nftset"
 	"fmt"
 	"net"
 	"os"
@@ -16,12 +17,18 @@ import (
 //
 //   - file resolver: location (unless "system") must stat (exist) on disk
 //   - every forward/preloader upstream URL must be parseable
+//   - non-empty nftset / nftset_table identifiers must pass allowlist validation
 //   - resolver type must be a known type
 //
 // It returns the first error found, or nil when the config passes.
 func StrictValidateForEdit(conf *config.SwitchyConfig) error {
 	if conf == nil {
 		return fmt.Errorf("nil config")
+	}
+	if conf.NftSetTable != "" {
+		if err := nftset.ValidateTableSpec(strings.TrimSpace(conf.NftSetTable)); err != nil {
+			return err
+		}
 	}
 	for i, rc := range conf.Resolvers {
 		if err := strictValidateResolver(rc); err != nil {
@@ -62,6 +69,11 @@ func strictValidateMdns(mc *config.MdnsConfig) error {
 }
 
 func strictValidateFile(fc *config.FileConfig) error {
+	if fc.NftSet != "" {
+		if err := nftset.ValidateSetName(fc.NftSet); err != nil {
+			return err
+		}
+	}
 	// "system" is resolved to the OS hosts path at construction time; skip it.
 	if fc.Location == "" || fc.Location == "system" {
 		return nil
@@ -73,6 +85,11 @@ func strictValidateFile(fc *config.FileConfig) error {
 }
 
 func strictValidateForward(fc *config.ForwardConfig) error {
+	if fc.NftSet != "" {
+		if err := nftset.ValidateSetName(fc.NftSet); err != nil {
+			return fmt.Errorf("forward %q: %w", fc.Name, err)
+		}
+	}
 	urls := make([]config.UpstreamConfig, 0, len(fc.Upstreams)+1)
 	if fc.UpstreamConfig.Url != "" {
 		urls = append(urls, fc.UpstreamConfig)
