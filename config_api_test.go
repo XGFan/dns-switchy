@@ -404,3 +404,102 @@ func genLen(g *resolverGen) int {
 	}
 	return len(g.resolvers)
 }
+
+func TestConfigAPIV2flyListNameValidation(t *testing.T) {
+	parentDir := t.TempDir()
+	cacheDir := filepath.Join(parentDir, "cache")
+	if err := os.MkdirAll(cacheDir, 0755); err != nil {
+		t.Fatalf("mkdir cacheDir: %v", err)
+	}
+	t.Setenv("DNS_SWITCHY_CACHE_DIR", cacheDir)
+
+	// Place an inert canary file outside DNS_SWITCHY_CACHE_DIR.
+	if err := os.WriteFile(filepath.Join(parentDir, "outside-canary.txt"), []byte("canary-escaped.example\n"), 0600); err != nil {
+		t.Fatalf("write canary: %v", err)
+	}
+
+	// Pre-populate cache for valid names so tests never hit the network.
+	for _, name := range []string{"cn", "test-list", "geolocation-!cn"} {
+		cacheFile := filepath.Join(cacheDir, "v2fly-"+name+".txt")
+		if err := os.WriteFile(cacheFile, []byte("domain:valid.example\n"), 0600); err != nil {
+			t.Fatalf("write cache for %q: %v", name, err)
+		}
+	}
+
+	server, _, _ := newConfigEditorServer(t)
+	ts := httptest.NewServer(server.httpMux())
+	defer ts.Close()
+
+	for _, name := range []string{"cn", "test-list", "geolocation-!cn"} {
+		t.Run("valid/"+name, func(t *testing.T) {
+			payload, _ := json.Marshal(map[string]interface{}{
+				"resolvers": []map[string]interface{}{
+					{"type": "mock", "rule": []string{"v2fly:" + name}, "answer": "203.0.113.10"},
+				},
+			})
+			resp := doJSON(t, ts, http.MethodPost, "/api/config/validate", string(payload), nil)
+			if resp.StatusCode != http.StatusOK {
+				t.Fatalf("validate %q status = %d, want 200; body=%s", name, resp.StatusCode, readAll(t, resp))
+			}
+			m := decodeBody(t, resp)
+			if m["valid"] != true {
+				t.Fatalf("validate %q body = %v, want valid=true", name, m)
+			}
+
+			version := getVersion(t, ts)
+			postPayload, _ := json.Marshal(map[string]interface{}{
+				"version": version,
+				"resolvers": []map[string]interface{}{
+					{"type": "mock", "rule": []string{"v2fly:" + name}, "answer": "203.0.113.10"},
+				},
+			})
+			postResp := doJSON(t, ts, http.MethodPost, "/api/config", string(postPayload), nil)
+			if postResp.StatusCode != http.StatusOK {
+				t.Fatalf("POST /api/config %q status = %d, want 200; body=%s", name, postResp.StatusCode, readAll(t, postResp))
+			}
+			postResp.Body.Close()
+		})
+	}
+
+	invalidNames := []string{
+		"../outside",
+		"/../../outside-canary",
+		"a/b",
+		`a\b`,
+		"cn?x=1",
+		"cn#frag",
+	}
+	for _, name := range invalidNames {
+		t.Run("invalid/"+name, func(t *testing.T) {
+			payload, _ := json.Marshal(map[string]interface{}{
+				"resolvers": []map[string]interface{}{
+					{"type": "mock", "rule": []string{"v2fly:" + name}, "answer": "203.0.113.42"},
+				},
+			})
+			resp := doJSON(t, ts, http.MethodPost, "/api/config/validate", string(payload), nil)
+			if resp.StatusCode != http.StatusBadRequest {
+				t.Fatalf("validate %q status = %d, want 400; body=%s", name, resp.StatusCode, readAll(t, resp))
+			}
+			m := decodeBody(t, resp)
+			if m["stage"] != "parse" || m["valid"] != false {
+				t.Fatalf("validate %q body = %v, want stage=parse valid=false", name, m)
+			}
+
+			version := getVersion(t, ts)
+			postPayload, _ := json.Marshal(map[string]interface{}{
+				"version": version,
+				"resolvers": []map[string]interface{}{
+					{"type": "mock", "rule": []string{"v2fly:" + name}, "answer": "203.0.113.42"},
+				},
+			})
+			postResp := doJSON(t, ts, http.MethodPost, "/api/config", string(postPayload), nil)
+			if postResp.StatusCode != http.StatusBadRequest {
+				t.Fatalf("POST /api/config %q status = %d, want 400; body=%s", name, postResp.StatusCode, readAll(t, postResp))
+			}
+			pm := decodeBody(t, postResp)
+			if pm["stage"] != "parse" || pm["ok"] != false {
+				t.Fatalf("POST /api/config %q body = %v, want stage=parse ok=false", name, pm)
+			}
+		})
+	}
+}

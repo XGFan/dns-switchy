@@ -809,3 +809,179 @@ resolvers:
 		t.Fatalf("expected nftset_ttl warning mentioning the dedup window, got log: %q", buf.String())
 	}
 }
+
+func TestValidateV2flyListName(t *testing.T) {
+	valid := []string{
+		"cn",
+		"google",
+		"test-list",
+		"category-ads-all",
+		"geolocation-!cn",
+		"tld-!cn",
+		"list_1",
+		"1password",
+	}
+	for _, name := range valid {
+		t.Run("valid/"+name, func(t *testing.T) {
+			if err := validateV2flyListName(name); err != nil {
+				t.Errorf("validateV2flyListName(%q) = %v, want nil", name, err)
+			}
+		})
+	}
+
+	invalid := []string{
+		"",
+		".",
+		"..",
+		"../outside",
+		"/../../outside-canary",
+		"a/b",
+		`a\b`,
+		"cn?x=1",
+		"cn#frag",
+		"cn%2f..",
+		"cn list",
+		" cn",
+		"cn ",
+		"cn\n",
+		"cn\x00",
+		"-leading-dash",
+		"_leading-underscore",
+		"!leading-bang",
+		"cn.txt",
+	}
+	for _, name := range invalid {
+		t.Run("invalid/"+name, func(t *testing.T) {
+			if err := validateV2flyListName(name); err == nil {
+				t.Errorf("validateV2flyListName(%q) = nil, want error", name)
+			}
+		})
+	}
+}
+
+func TestV2flyValidNamesParseAndCache(t *testing.T) {
+	cacheDir := t.TempDir()
+	t.Setenv("DNS_SWITCHY_CACHE_DIR", cacheDir)
+
+	validNames := []string{"cn", "test-list", "geolocation-!cn"}
+	for _, name := range validNames {
+		t.Run(name, func(t *testing.T) {
+			wantDomain := "ok-" + strings.ReplaceAll(name, "!", "not-") + ".example"
+			if err := writeV2flyCache(name, []string{"domain:" + wantDomain}); err != nil {
+				t.Fatalf("writeV2flyCache(%q) error = %v", name, err)
+			}
+
+			path, err := v2flyCachePath(name)
+			if err != nil {
+				t.Fatalf("v2flyCachePath(%q) error = %v", name, err)
+			}
+			rel, err := filepath.Rel(cacheDir, path)
+			if err != nil || strings.HasPrefix(rel, "..") || filepath.IsAbs(rel) {
+				t.Fatalf("v2flyCachePath(%q) = %q escapes cache dir %q", name, path, cacheDir)
+			}
+
+			parsed, err := ParseConfig(strings.NewReader(`
+addr: ":1053"
+resolvers:
+  - type: mock
+    answer: 203.0.113.10
+    rule:
+      - "v2fly:` + name + `"
+`))
+			if err != nil {
+				t.Fatalf("ParseConfig(v2fly:%s) error = %v", name, err)
+			}
+			mockCfg, ok := parsed.Resolvers[0].(*MockConfig)
+			if !ok {
+				t.Fatalf("resolver[0] = %T, want *MockConfig", parsed.Resolvers[0])
+			}
+			if !reflect.DeepEqual(mockCfg.Rule, []string{wantDomain}) {
+				t.Fatalf("mockCfg.Rule = %v, want [%s]", mockCfg.Rule, wantDomain)
+			}
+		})
+	}
+}
+
+func TestV2flyInvalidNamesRejectedEverywhere(t *testing.T) {
+	parentDir := t.TempDir()
+	cacheDir := filepath.Join(parentDir, "cache")
+	if err := os.MkdirAll(cacheDir, 0755); err != nil {
+		t.Fatalf("mkdir cacheDir: %v", err)
+	}
+	t.Setenv("DNS_SWITCHY_CACHE_DIR", cacheDir)
+
+	// Place an inert canary file outside DNS_SWITCHY_CACHE_DIR to ensure
+	// traversal attempts can neither read nor overwrite it.
+	canaryPath := filepath.Join(parentDir, "outside-canary.txt")
+	if err := os.WriteFile(canaryPath, []byte("canary-escaped.example\n"), 0600); err != nil {
+		t.Fatalf("write canary: %v", err)
+	}
+
+	invalidNames := []string{
+		"../outside",
+		"/../../outside-canary",
+		"a/b",
+		`a\b`,
+		"cn?x=1",
+		"cn#frag",
+	}
+
+	for _, name := range invalidNames {
+		t.Run(name, func(t *testing.T) {
+			clearV2flyPending(name)
+			defer clearV2flyPending(name)
+
+			if _, err := v2flyCachePath(name); err == nil {
+				t.Errorf("v2flyCachePath(%q) = nil, want error", name)
+			}
+			if _, _, err := readV2flyCache(name); err == nil {
+				t.Errorf("readV2flyCache(%q) = nil, want error", name)
+			}
+			if err := writeV2flyCache(name, []string{"domain:evil.example"}); err == nil {
+				t.Errorf("writeV2flyCache(%q) = nil, want error", name)
+			}
+			if _, err := fetchV2flyList(name); err == nil {
+				t.Errorf("fetchV2flyList(%q) = nil, want error", name)
+			}
+			for _, pending := range snapshotPendingV2fly() {
+				if pending == name {
+					t.Errorf("pendingV2fly should not contain invalid name %q", name)
+				}
+			}
+			if _, err := downloadV2flyList(name); err == nil {
+				t.Errorf("downloadV2flyList(%q) = nil, want error", name)
+			}
+
+			// Direct rule in ParseConfig
+			_, err := ParseConfig(strings.NewReader(`
+addr: ":1053"
+resolvers:
+  - type: mock
+    answer: 203.0.113.42
+    rule:
+      - ` + strconv.Quote("v2fly:"+name) + `
+`))
+			if err == nil {
+				t.Errorf("ParseConfig(v2fly:%s) = nil, want error", name)
+			}
+
+			// Indirect rule via include:
+			incDir := t.TempDir()
+			incFile := filepath.Join(incDir, "rules.txt")
+			if err := os.WriteFile(incFile, []byte("v2fly:"+name+"\n"), 0600); err != nil {
+				t.Fatalf("write include file: %v", err)
+			}
+			_, err = ParseConfig(strings.NewReader(`
+addr: ":1053"
+resolvers:
+  - type: mock
+    answer: 203.0.113.42
+    rule:
+      - ` + strconv.Quote("include:"+incFile) + `
+`))
+			if err == nil {
+				t.Errorf("ParseConfig(include -> v2fly:%s) = nil, want error", name)
+			}
+		})
+	}
+}

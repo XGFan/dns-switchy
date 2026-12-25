@@ -52,12 +52,45 @@ func v2flyCacheDir() (string, error) {
 	return "", fmt.Errorf("create cache dir: all candidates failed (last: %w)", lastErr)
 }
 
+func validateV2flyListName(listName string) error {
+	if listName == "" {
+		return fmt.Errorf("v2fly list name is empty")
+	}
+	for i := 0; i < len(listName); i++ {
+		c := listName[i]
+		isAlnum := (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')
+		if i == 0 {
+			if !isAlnum {
+				return fmt.Errorf("invalid v2fly list name %q", listName)
+			}
+			continue
+		}
+		if !isAlnum && c != '_' && c != '-' && c != '!' {
+			return fmt.Errorf("invalid v2fly list name %q", listName)
+		}
+	}
+	return nil
+}
+
 func v2flyCachePath(listName string) (string, error) {
+	if err := validateV2flyListName(listName); err != nil {
+		return "", err
+	}
 	dir, err := v2flyCacheDir()
 	if err != nil {
 		return "", err
 	}
-	return filepath.Join(dir, fmt.Sprintf("v2fly-%s.txt", listName)), nil
+	absDir, err := filepath.Abs(dir)
+	if err != nil {
+		return "", fmt.Errorf("resolve v2fly cache dir: %w", err)
+	}
+	filename := fmt.Sprintf("v2fly-%s.txt", listName)
+	path := filepath.Join(absDir, filename)
+	rel, err := filepath.Rel(absDir, path)
+	if err != nil || rel != filename || strings.HasPrefix(rel, "..") || filepath.IsAbs(rel) {
+		return "", fmt.Errorf("v2fly cache path escapes cache dir: %q", listName)
+	}
+	return path, nil
 }
 
 func readV2flyCache(listName string) (lines []string, fresh bool, err error) {
@@ -643,8 +676,8 @@ func parseRule(rules []string, visited map[string]struct{}, basePath string, rul
 
 		case "v2fly":
 			listName := strings.TrimSpace(target)
-			if listName == "" {
-				return nil, fmt.Errorf("v2fly list name is empty")
+			if err := validateV2flyListName(listName); err != nil {
+				return nil, err
 			}
 			lines, err := fetchV2flyList(listName)
 			if err != nil {
@@ -729,6 +762,9 @@ func readIncludeRules(target string, isHTTP bool) ([]string, error) {
 const v2flyPendingSentinel = "full:__v2fly_pending__.invalid"
 
 func fetchV2flyList(listName string) ([]string, error) {
+	if err := validateV2flyListName(listName); err != nil {
+		return nil, err
+	}
 	if lines, ok := loadV2flyMem(listName); ok {
 		log.Printf("v2fly %s: using in-memory rules (disk cache unwritable)", listName)
 		clearV2flyPending(listName)
@@ -752,7 +788,10 @@ func fetchV2flyList(listName string) ([]string, error) {
 }
 
 func downloadV2flyList(listName string) ([]string, error) {
-	v2flyURL := fmt.Sprintf("https://raw.githubusercontent.com/v2fly/domain-list-community/release/%s.txt", listName)
+	if err := validateV2flyListName(listName); err != nil {
+		return nil, err
+	}
+	v2flyURL := fmt.Sprintf("https://raw.githubusercontent.com/v2fly/domain-list-community/release/%s.txt", url.PathEscape(listName))
 	return readIncludeRules(v2flyURL, true)
 }
 
