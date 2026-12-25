@@ -214,3 +214,226 @@ func TestDomainMatcherMixedTypes(t *testing.T) {
 	}
 }
 
+func TestDomainSetEmptyAndEdgeCases(t *testing.T) {
+	var nilSet DomainSet
+	emptySet := NewDomainSet(nil)
+	populated := NewDomainSet([]string{"qq.com", "google.com"})
+
+	inputs := []struct {
+		name          string
+		domain        string
+		wantPopulated bool
+	}{
+		{name: "EmptyString", domain: "", wantPopulated: false},
+		{name: "WhitespaceOnly", domain: "   \t  ", wantPopulated: false},
+		{name: "RootDot", domain: ".", wantPopulated: false},
+		{name: "MultipleDots", domain: "...", wantPopulated: false},
+		{name: "WhitespaceAndRootDot", domain: "  .  ", wantPopulated: false},
+		{name: "MixedCaseWithTrailingDot", domain: "  WWW.QQ.COM.  ", wantPopulated: true},
+		{name: "ExactWithMultipleTrailingDots", domain: "Google.COM..", wantPopulated: true},
+		{name: "UnmatchedMixedCase", domain: "API.GitHub.COM.", wantPopulated: false},
+	}
+
+	for _, tt := range inputs {
+		t.Run(tt.name, func(t *testing.T) {
+			norm := NormalizeDomain(tt.domain)
+			if nilSet.MatchDomain(tt.domain) || nilSet.MatchNormalizedDomain(norm) {
+				t.Fatalf("nil DomainSet matched %q", tt.domain)
+			}
+			if emptySet.MatchDomain(tt.domain) || emptySet.MatchNormalizedDomain(norm) {
+				t.Fatalf("empty DomainSet matched %q", tt.domain)
+			}
+			gotDirect := populated.MatchDomain(tt.domain)
+			gotNorm := populated.MatchNormalizedDomain(norm)
+			if gotDirect != tt.wantPopulated {
+				t.Fatalf("MatchDomain(%q) = %v, want %v", tt.domain, gotDirect, tt.wantPopulated)
+			}
+			if gotNorm != gotDirect {
+				t.Fatalf("MatchNormalizedDomain(%q) = %v, want %v (MatchDomain)", norm, gotNorm, gotDirect)
+			}
+		})
+	}
+}
+
+func TestMatchNormalizedDomainEquivalence(t *testing.T) {
+	whitelistOnly, err := NewDomainMatcher([]string{"example.com", "full:exact.org"})
+	if err != nil {
+		t.Fatalf("NewDomainMatcher(whitelistOnly) error = %v", err)
+	}
+	blacklistOnly, err := NewDomainMatcher([]string{"!blocked.example.com"})
+	if err != nil {
+		t.Fatalf("NewDomainMatcher(blacklistOnly) error = %v", err)
+	}
+	mixed, err := NewDomainMatcher([]string{
+		"example.com",
+		"full:exact.org",
+		"keyword:tracker",
+		`regexp:^ad\d+\.`,
+		"!blocked.example.com",
+	})
+	if err != nil {
+		t.Fatalf("NewDomainMatcher(mixed) error = %v", err)
+	}
+
+	matchers := []struct {
+		name    string
+		matcher DomainMatcher
+	}{
+		{name: "AcceptAll", matcher: AcceptAll},
+		{name: "EmptyDomainSet", matcher: DomainSet{}},
+		{name: "DomainSet", matcher: NewDomainSet([]string{"example.com", "cn"})},
+		{name: "EmptyComplexDomainSet", matcher: &ComplexDomainSet{}},
+		{name: "WhitelistOnly", matcher: whitelistOnly},
+		{name: "BlacklistOnly", matcher: blacklistOnly},
+		{name: "MixedComplex", matcher: mixed},
+	}
+
+	domains := []string{
+		"",
+		"   ",
+		".",
+		"...",
+		"  .  ",
+		"example.com",
+		"EXAMPLE.COM.",
+		"  Sub.Example.COM.. ",
+		"blocked.example.com",
+		"API.Blocked.Example.COM.",
+		"exact.org.",
+		"sub.exact.org",
+		"MY-TRACKER.IO.",
+		"AD42.CDN.COM.",
+		"a.cn.",
+		"random.net",
+	}
+
+	for _, m := range matchers {
+		t.Run(m.name, func(t *testing.T) {
+			nm, ok := m.matcher.(NormalizedDomainMatcher)
+			if !ok {
+				t.Fatalf("%T does not implement NormalizedDomainMatcher", m.matcher)
+			}
+			for _, raw := range domains {
+				want := m.matcher.MatchDomain(raw)
+				got := nm.MatchNormalizedDomain(NormalizeDomain(raw))
+				if got != want {
+					t.Fatalf("matcher %s domain %q: MatchNormalizedDomain(%q) = %v, want %v", m.name, raw, NormalizeDomain(raw), got, want)
+				}
+			}
+		})
+	}
+}
+
+func buildBenchRouterMatchers(b *testing.B) []DomainMatcher {
+	b.Helper()
+	ruleSets := [][]string{
+		// 1. tunnel (empty blacklist)
+		{"tunnel.example.com", "cftunnel.example.com"},
+		// 2. ech filter (empty blacklist)
+		{"example.com"},
+		// 3. corp preloader (with blacklist)
+		{"!login.corp.example", "mysql.db.example", "corp.example"},
+		// 4. mock (with blacklist)
+		{"!app.example.com", "!www.example.com", "example.com"},
+		// 5. dnsmasq (empty blacklist)
+		{"lan", "local", "arpa"},
+		// 6. cn-dns (with blacklist + representative suffix list)
+		{"!cdn.example.com", "aaplimg.com", "cn", "qq.com", "baidu.com", "taobao.com", "jd.com", "alicdn.com"},
+		// 7. final-dns (accept all)
+		nil,
+	}
+	matchers := make([]DomainMatcher, 0, len(ruleSets))
+	for _, rules := range ruleSets {
+		m, err := NewDomainMatcher(rules)
+		if err != nil {
+			b.Fatalf("NewDomainMatcher(%v) error = %v", rules, err)
+		}
+		matchers = append(matchers, m)
+	}
+	return matchers
+}
+
+func BenchmarkSingleMatcherMatchDomain(b *testing.B) {
+	matcher, err := NewDomainMatcher([]string{
+		"!cdn.example.com",
+		"aaplimg.com",
+		"cn",
+		"qq.com",
+		"baidu.com",
+		"taobao.com",
+		"example.com",
+	})
+	if err != nil {
+		b.Fatalf("NewDomainMatcher() error = %v", err)
+	}
+	cases := []struct {
+		name   string
+		domain string
+	}{
+		{name: "HitShort", domain: "www.qq.com."},
+		{name: "MissShort14B", domain: "api.github.com"},
+		{name: "MissLong42B", domain: "sub.service.prod.us-east-1.example-app.org"},
+		{name: "MissMixedCase", domain: "API.GitHub.COM."},
+	}
+	for _, tc := range cases {
+		b.Run(tc.name, func(b *testing.B) {
+			b.ReportAllocs()
+			for b.Loop() {
+				_ = matcher.MatchDomain(tc.domain)
+			}
+		})
+	}
+}
+
+func BenchmarkRouterChainFallthroughMatchDomain(b *testing.B) {
+	matchers := buildBenchRouterMatchers(b)
+	cases := []struct {
+		name   string
+		domain string
+	}{
+		{name: "Short14B", domain: "api.github.com"},
+		{name: "Long42B", domain: "sub.service.prod.us-east-1.example-app.org"},
+		{name: "MixedCase", domain: "API.GitHub.COM."},
+	}
+	for _, tc := range cases {
+		b.Run(tc.name, func(b *testing.B) {
+			b.ReportAllocs()
+			for b.Loop() {
+				for _, m := range matchers {
+					if m.MatchDomain(tc.domain) {
+						break
+					}
+				}
+			}
+		})
+	}
+}
+
+func BenchmarkRouterChainFallthroughNormalized(b *testing.B) {
+	matchers := buildBenchRouterMatchers(b)
+	cases := []struct {
+		name   string
+		domain string
+	}{
+		{name: "Short14B", domain: "api.github.com"},
+		{name: "Long42B", domain: "sub.service.prod.us-east-1.example-app.org"},
+		{name: "MixedCase", domain: "API.GitHub.COM."},
+	}
+	for _, tc := range cases {
+		b.Run(tc.name, func(b *testing.B) {
+			b.ReportAllocs()
+			for b.Loop() {
+				norm := NormalizeDomain(tc.domain)
+				for _, m := range matchers {
+					if nm, ok := m.(NormalizedDomainMatcher); ok {
+						if nm.MatchNormalizedDomain(norm) {
+							break
+						}
+					} else if m.MatchDomain(tc.domain) {
+						break
+					}
+				}
+			}
+		})
+	}
+}

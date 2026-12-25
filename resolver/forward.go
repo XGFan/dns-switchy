@@ -82,6 +82,13 @@ func (forward *Forward) Accept(msg *dns.Msg) bool {
 	return forward.MatchDomain(domain)
 }
 
+func (forward *Forward) AcceptNormalized(domain string, _ uint16) bool {
+	if matcher, ok := forward.DomainMatcher.(util.NormalizedDomainMatcher); ok {
+		return matcher.MatchNormalizedDomain(domain)
+	}
+	return forward.MatchDomain(domain)
+}
+
 func (forward *Forward) Resolve(msg *dns.Msg) (*dns.Msg, error) {
 	if forward.stat.isAlive() {
 		resp, err := forward.Exchange(context.Background(), msg)

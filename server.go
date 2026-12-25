@@ -336,7 +336,7 @@ func (s *DnsSwitchyServer) dnsMsgHandler(resultWriter ResultWriter, msg *dns.Msg
 		resultWriter.Success("dnsCache", &cached)
 		return
 	}
-	s.resolveOnly(resultWriter, msg)
+	s.resolveValidated(resultWriter, msg)
 }
 
 func (s *DnsSwitchyServer) resolveOnly(resultWriter ResultWriter, msg *dns.Msg) {
@@ -349,14 +349,26 @@ func (s *DnsSwitchyServer) resolveOnly(resultWriter ResultWriter, msg *dns.Msg) 
 		resultWriter.Rcode(dns.RcodeFormatError)
 		return
 	}
+	s.resolveValidated(resultWriter, msg)
+}
+
+func (s *DnsSwitchyServer) resolveValidated(resultWriter ResultWriter, msg *dns.Msg) {
 	gen := s.acquireGen()
 	defer s.releaseGen(gen)
 	var resolvers []resolver.DnsResolver
 	if gen != nil {
 		resolvers = gen.resolvers
 	}
+	normalizedDomain := util.NormalizeDomain(msg.Question[0].Name)
+	qtype := msg.Question[0].Qtype
 	for i, upstream := range resolvers {
-		if upstream.Accept(msg) {
+		var accepted bool
+		if acceptor, ok := upstream.(resolver.NormalizedAcceptor); ok {
+			accepted = acceptor.AcceptNormalized(normalizedDomain, qtype)
+		} else {
+			accepted = upstream.Accept(msg)
+		}
+		if accepted {
 			resp, err := upstream.Resolve(msg)
 			if err != nil {
 				if errors.Is(err, resolver.BreakError) {

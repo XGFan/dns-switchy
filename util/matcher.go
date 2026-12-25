@@ -1,7 +1,6 @@
 package util
 
 import (
-	"bytes"
 	"fmt"
 	"regexp"
 	"strings"
@@ -13,6 +12,10 @@ import (
 
 type DomainMatcher interface {
 	MatchDomain(domain string) bool
+}
+
+type NormalizedDomainMatcher interface {
+	MatchNormalizedDomain(domain string) bool
 }
 
 type QueryTypeMatcher interface {
@@ -29,6 +32,10 @@ type acceptAll struct {
 }
 
 func (a acceptAll) MatchDomain(_ string) bool {
+	return true
+}
+
+func (a acceptAll) MatchNormalizedDomain(_ string) bool {
 	return true
 }
 
@@ -60,11 +67,14 @@ type ComplexDomainSet struct {
 }
 
 func (c *ComplexDomainSet) MatchDomain(domain string) bool {
-	domain = normalizeDomain(domain)
-	if c.BlackList.MatchDomain(domain) {
+	return c.MatchNormalizedDomain(normalizeDomain(domain))
+}
+
+func (c *ComplexDomainSet) MatchNormalizedDomain(domain string) bool {
+	if len(c.BlackList) > 0 && c.BlackList.matchString(domain) {
 		return false
 	}
-	if c.WhiteList.MatchDomain(domain) {
+	if len(c.WhiteList) > 0 && c.WhiteList.matchString(domain) {
 		return true
 	}
 	if c.FullMatch[domain] {
@@ -97,7 +107,17 @@ func (set DomainSet) String() string {
 }
 
 func (set DomainSet) MatchDomain(domain string) bool {
-	return set.matchBytes([]byte(normalizeDomain(domain)))
+	if len(set) == 0 {
+		return false
+	}
+	return set.matchString(normalizeDomain(domain))
+}
+
+func (set DomainSet) MatchNormalizedDomain(domain string) bool {
+	if len(set) == 0 {
+		return false
+	}
+	return set.matchString(domain)
 }
 
 func (set DomainSet) matchString(domain string) bool {
@@ -111,20 +131,6 @@ func (set DomainSet) matchString(domain string) bool {
 	} else {
 		subSet, exist := set[domain[index+1:]]
 		return exist && subSet.matchString(domain[:index])
-	}
-}
-
-func (set DomainSet) matchBytes(domain []byte) bool {
-	if set.hasTerminal() {
-		return true
-	}
-	index := bytes.LastIndexByte(domain, '.')
-	if index == -1 {
-		child, exist := set[string(domain)]
-		return exist && child.hasTerminal()
-	} else {
-		subSet, exist := set[string(domain[index+1:])]
-		return exist && subSet.matchBytes(domain[:index])
 	}
 }
 
@@ -173,6 +179,10 @@ func NewDomainSet(domains []string) DomainSet {
 		set.addDomain(domain)
 	}
 	return set
+}
+
+func NormalizeDomain(domain string) string {
+	return normalizeDomain(domain)
 }
 
 func normalizeDomain(domain string) string {

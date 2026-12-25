@@ -33,6 +33,16 @@ func (m *Mock) Accept(msg *dns.Msg) bool {
 	return m.MatchDomain(domain) && m.MatchQueryType(question.Qtype)
 }
 
+func (m *Mock) AcceptNormalized(domain string, qtype uint16) bool {
+	var matched bool
+	if matcher, ok := m.DomainMatcher.(util.NormalizedDomainMatcher); ok {
+		matched = matcher.MatchNormalizedDomain(domain)
+	} else {
+		matched = m.MatchDomain(domain)
+	}
+	return matched && m.MatchQueryType(qtype)
+}
+
 func (m *Mock) Resolve(msg *dns.Msg) (*dns.Msg, error) {
 	question := msg.Question[0]
 	var rr dns.RR

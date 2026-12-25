@@ -143,6 +143,13 @@ func (m *Mdns) Accept(msg *dns.Msg) bool {
 	return m.MatchDomain(domain)
 }
 
+func (m *Mdns) AcceptNormalized(domain string, _ uint16) bool {
+	if matcher, ok := m.DomainMatcher.(util.NormalizedDomainMatcher); ok {
+		return matcher.MatchNormalizedDomain(domain)
+	}
+	return m.MatchDomain(domain)
+}
+
 func (m *Mdns) Close() {
 	m.closeOnce.Do(func() {
 		_ = m.conn.Close()

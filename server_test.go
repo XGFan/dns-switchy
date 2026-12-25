@@ -1109,3 +1109,164 @@ func TestHttpWriterFailReturnsErrorMessage(t *testing.T) {
 		t.Fatalf("body = %+v, want resolver=up error=boom", body)
 	}
 }
+
+type normalizedTestResolver struct {
+	acceptCalls           int
+	acceptNormalizedCalls int
+	lastDomain            string
+	lastQtype             uint16
+	acceptNormalizedFn    func(domain string, qtype uint16) bool
+	resolveFn             func(msg *dns.Msg) (*dns.Msg, error)
+}
+
+func (r *normalizedTestResolver) Close() {}
+
+func (r *normalizedTestResolver) Accept(_ *dns.Msg) bool {
+	r.acceptCalls++
+	return false
+}
+
+func (r *normalizedTestResolver) AcceptNormalized(domain string, qtype uint16) bool {
+	r.acceptNormalizedCalls++
+	r.lastDomain = domain
+	r.lastQtype = qtype
+	if r.acceptNormalizedFn != nil {
+		return r.acceptNormalizedFn(domain, qtype)
+	}
+	return false
+}
+
+func (r *normalizedTestResolver) Resolve(msg *dns.Msg) (*dns.Msg, error) {
+	if r.resolveFn != nil {
+		return r.resolveFn(msg)
+	}
+	return makeAResponse(msg, "10.0.0.1"), nil
+}
+
+func (r *normalizedTestResolver) TTL() time.Duration { return time.Minute }
+
+var (
+	_ resolver.NormalizedAcceptor = (*resolver.Forward)(nil)
+	_ resolver.NormalizedAcceptor = (*resolver.Preloader)(nil)
+	_ resolver.NormalizedAcceptor = (*resolver.Mock)(nil)
+	_ resolver.NormalizedAcceptor = (*resolver.Mdns)(nil)
+)
+
+func TestDnsMsgHandlerAndResolveOnlyConsistentRoutingAndValidation(t *testing.T) {
+	mockA, err := resolver.NewMock(&config.MockConfig{
+		Rule:      []string{"!blocked.example.com", "example.com"},
+		QueryType: []string{"A"},
+		Answer:    "10.0.0.1",
+	})
+	if err != nil {
+		t.Fatalf("NewMock(mockA) error = %v", err)
+	}
+	fallbackCustom := &testResolver{
+		acceptFn: func(msg *dns.Msg) bool {
+			return msg.Question[0].Name == "sub.fallback.org."
+		},
+		resolveFn: func(msg *dns.Msg) (*dns.Msg, error) {
+			return makeAResponse(msg, "10.0.0.2"), nil
+		},
+	}
+	finalMock, err := resolver.NewMock(&config.MockConfig{
+		Answer: "10.0.0.9",
+	})
+	if err != nil {
+		t.Fatalf("NewMock(finalMock) error = %v", err)
+	}
+
+	server := newServerForTest([]resolver.DnsResolver{mockA, fallbackCustom, finalMock})
+
+	routingCases := []struct {
+		name   string
+		domain string
+		qtype  uint16
+		wantIP string
+	}{
+		{name: "MixedCaseMatchesNormalizedMock", domain: "WWW.Example.COM", qtype: dns.TypeA, wantIP: "10.0.0.1"},
+		{name: "MixedCaseBlacklistedFallsThroughToFinal", domain: "Blocked.Example.COM.", qtype: dns.TypeA, wantIP: "10.0.0.9"},
+		{name: "MixedCaseMatchesFallbackAcceptResolver", domain: "SUB.Fallback.ORG", qtype: dns.TypeA, wantIP: "10.0.0.2"},
+		{name: "UnmatchedFallsThroughToFinal", domain: "Other.NET.", qtype: dns.TypeA, wantIP: "10.0.0.9"},
+	}
+
+	for _, tc := range routingCases {
+		t.Run(tc.name, func(t *testing.T) {
+			q1 := makeQuery(tc.domain, tc.qtype)
+			w1 := newCaptureDNSResponseWriter()
+			server.dnsMsgHandler(&DnsWriter{writer: w1, msg: q1, start: time.Now().UnixMilli()}, q1)
+
+			q2 := makeQuery(tc.domain, tc.qtype)
+			w2 := newCaptureDNSResponseWriter()
+			server.resolveOnly(&DnsWriter{writer: w2, msg: q2, start: time.Now().UnixMilli()}, q2)
+
+			for label, wire := range map[string]*captureDNSResponseWriter{"dnsMsgHandler": w1, "resolveOnly": w2} {
+				if wire.msg == nil || wire.msg.Rcode != dns.RcodeSuccess || len(wire.msg.Answer) != 1 {
+					t.Fatalf("%s: unexpected response %v", label, wire.msg)
+				}
+				gotIP := wire.msg.Answer[0].(*dns.A).A.String()
+				if gotIP != tc.wantIP {
+					t.Fatalf("%s: answer IP = %s, want %s", label, gotIP, tc.wantIP)
+				}
+			}
+			if q1.Question[0].Name != q2.Question[0].Name {
+				t.Fatalf("normalized question mismatch: dnsMsgHandler=%q resolveOnly=%q", q1.Question[0].Name, q2.Question[0].Name)
+			}
+		})
+	}
+
+	invalidCases := []struct {
+		name string
+		msg  func() *dns.Msg
+	}{
+		{name: "NilMsg", msg: func() *dns.Msg { return nil }},
+		{name: "EmptyQuestions", msg: func() *dns.Msg { return &dns.Msg{} }},
+		{name: "MultipleQuestions", msg: func() *dns.Msg {
+			return &dns.Msg{Question: []dns.Question{
+				{Name: "a.example.", Qtype: dns.TypeA, Qclass: dns.ClassINET},
+				{Name: "b.example.", Qtype: dns.TypeA, Qclass: dns.ClassINET},
+			}}
+		}},
+	}
+
+	for _, tc := range invalidCases {
+		t.Run(tc.name, func(t *testing.T) {
+			m1 := tc.msg()
+			w1 := newCaptureDNSResponseWriter()
+			server.dnsMsgHandler(&DnsWriter{writer: w1, msg: m1, start: time.Now().UnixMilli()}, m1)
+
+			m2 := tc.msg()
+			w2 := newCaptureDNSResponseWriter()
+			server.resolveOnly(&DnsWriter{writer: w2, msg: m2, start: time.Now().UnixMilli()}, m2)
+
+			for label, wire := range map[string]*captureDNSResponseWriter{"dnsMsgHandler": w1, "resolveOnly": w2} {
+				if wire.msg == nil || wire.msg.Rcode != dns.RcodeFormatError {
+					t.Fatalf("%s: response = %v, want FORMERR", label, wire.msg)
+				}
+			}
+		})
+	}
+}
+
+func TestResolveValidatedUsesAcceptNormalizedWhenSupported(t *testing.T) {
+	normRes := &normalizedTestResolver{
+		acceptNormalizedFn: func(domain string, qtype uint16) bool {
+			return domain == "api.example.com" && qtype == dns.TypeAAAA
+		},
+	}
+	server := newServerForTest([]resolver.DnsResolver{normRes})
+
+	q := makeQuery("API.Example.COM.", dns.TypeAAAA)
+	wire := newCaptureDNSResponseWriter()
+	server.dnsMsgHandler(&DnsWriter{writer: wire, msg: q, start: time.Now().UnixMilli()}, q)
+
+	if normRes.acceptNormalizedCalls != 1 {
+		t.Fatalf("AcceptNormalized calls = %d, want 1", normRes.acceptNormalizedCalls)
+	}
+	if normRes.acceptCalls != 0 {
+		t.Fatalf("Accept calls = %d, want 0 when AcceptNormalized is implemented", normRes.acceptCalls)
+	}
+	if normRes.lastDomain != "api.example.com" || normRes.lastQtype != dns.TypeAAAA {
+		t.Fatalf("AcceptNormalized got (%q, %d), want (%q, %d)", normRes.lastDomain, normRes.lastQtype, "api.example.com", dns.TypeAAAA)
+	}
+}
