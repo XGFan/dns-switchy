@@ -438,19 +438,24 @@ export function ResolverForm(props: ResolverFormProps) {
       ) : null}
 
       {type === 'filter' || type === 'mock' ? (
-        <div class="field">
-          <label>
+        <fieldset class="field qtype-field">
+          <legend>
             queryType <span class="hint">匹配这些记录类型（空 = 全部）</span>
-          </label>
+          </legend>
           <div class="qtype-grid">
             {QUERY_TYPES.map((qt) => (
               <label class={`qtype-chip${hasQType(qt) ? ' on' : ''}`} key={qt}>
-                <input type="checkbox" checked={hasQType(qt)} onChange={() => toggleQType(qt)} />
+                <input
+                  type="checkbox"
+                  class="sr-only"
+                  checked={hasQType(qt)}
+                  onChange={() => toggleQType(qt)}
+                />
                 <span>{qt}</span>
               </label>
             ))}
           </div>
-        </div>
+        </fieldset>
       ) : null}
 
       {type === 'mock' ? (

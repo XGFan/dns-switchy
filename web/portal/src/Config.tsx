@@ -69,6 +69,10 @@ export function Config({
   const [dragIndex, setDragIndex] = useState(-1)
   const [dragOverIndex, setDragOverIndex] = useState(-1)
   const addWrapRef = useRef<HTMLDivElement>(null)
+  const addTriggerRef = useRef<HTMLButtonElement>(null)
+  const addMenuRef = useRef<HTMLDivElement>(null)
+  const openFocusLastRef = useRef(false)
+  const addMenuId = 'add-resolver-menu'
 
   useEffect(() => {
     onDirtyChange?.(dirty)
@@ -139,15 +143,67 @@ export function Config({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [retryToken])
 
-  // 「+ Add ▾」菜单的点击外部关闭。事件是 composed 的，用 composedPath 才能穿透 shadow root。
+  // 「+ 添加 ▾」菜单：打开时焦点移入菜单项，支持方向键/Home/End 导航、Escape/Tab 关闭并恢复焦点，
+  // 以及点击外部关闭（事件是 composed 的，用 composedPath 才能穿透 shadow root）。
   useEffect(() => {
     if (!addOpen) return
+    const getItems = () =>
+      Array.from(
+        addMenuRef.current?.querySelectorAll<HTMLButtonElement>('[role="menuitem"]') ?? []
+      )
+    const items = getItems()
+    const initialIdx = openFocusLastRef.current ? items.length - 1 : 0
+    openFocusLastRef.current = false
+    items[initialIdx]?.focus()
+
     const onDocClick = (e: Event) => {
       const el = addWrapRef.current
       if (el && !e.composedPath().includes(el)) setAddOpen(false)
     }
+    const onKeyDown = (e: KeyboardEvent) => {
+      const menuItems = getItems()
+      if (menuItems.length === 0) return
+      const root = addWrapRef.current?.getRootNode() as Document | ShadowRoot | undefined
+      const active = root && 'activeElement' in root ? root.activeElement : document.activeElement
+      const curIdx = menuItems.indexOf(active as HTMLButtonElement)
+
+      switch (e.key) {
+        case 'ArrowDown':
+          e.preventDefault()
+          menuItems[curIdx >= 0 ? (curIdx + 1) % menuItems.length : 0]?.focus()
+          break
+        case 'ArrowUp':
+          e.preventDefault()
+          menuItems[
+            curIdx >= 0 ? (curIdx - 1 + menuItems.length) % menuItems.length : menuItems.length - 1
+          ]?.focus()
+          break
+        case 'Home':
+          e.preventDefault()
+          menuItems[0]?.focus()
+          break
+        case 'End':
+          e.preventDefault()
+          menuItems[menuItems.length - 1]?.focus()
+          break
+        case 'Escape':
+          e.preventDefault()
+          e.stopPropagation()
+          setAddOpen(false)
+          addTriggerRef.current?.focus()
+          break
+        case 'Tab':
+          addTriggerRef.current?.focus()
+          setAddOpen(false)
+          break
+      }
+    }
     window.addEventListener('click', onDocClick)
-    return () => window.removeEventListener('click', onDocClick)
+    window.addEventListener('keydown', onKeyDown)
+    return () => {
+      window.removeEventListener('click', onDocClick)
+      window.removeEventListener('keydown', onKeyDown)
+    }
   }, [addOpen])
 
   const cur = selected >= 0 && selected < resolvers.length ? resolvers[selected] : null
@@ -421,53 +477,90 @@ export function Config({
             <div class="master-detail" data-view={mobileView}>
               <div class="master">
                 <div class="master-head">顺序即优先级，第一条命中的生效</div>
-                <div class="r-list">
-                  {resolvers.length === 0 ? (
+                {resolvers.length === 0 ? (
+                  <div class="r-list">
                     <Empty title="还没有 resolver" hint="用下方「+ 添加」新建一个" />
-                  ) : null}
-                  {resolvers.map((r, i) => (
-                    <div
-                      key={r[ID_FIELD]}
-                      class={`r-item${dragIndex === i ? ' dragging' : ''}${dragOverIndex === i ? ' dragover' : ''}`}
-                      aria-selected={i === selected}
-                      onClick={() => selectResolver(i)}
-                      draggable
-                      onDragStart={(e) => {
-                        setDragIndex(i)
-                        if (e.dataTransfer) e.dataTransfer.effectAllowed = 'move'
-                      }}
-                      onDragOver={(e) => {
-                        e.preventDefault()
-                        setDragOverIndex(i)
-                      }}
-                      onDragLeave={() => setDragOverIndex((v) => (v === i ? -1 : v))}
-                      onDrop={(e) => {
-                        e.preventDefault()
-                        onDrop(i)
-                      }}
-                      onDragEnd={() => {
-                        setDragIndex(-1)
-                        setDragOverIndex(-1)
-                      }}
-                    >
-                      <span class="r-handle" title="拖动排序">
-                        ∷
-                      </span>
-                      <span class="r-idx">{i + 1}</span>
-                      <span class={`r-label${r.name ? '' : ' unnamed'}`}>{resolverLabel(r)}</span>
-                      <span class="badge">{r.type || '?'}</span>
-                    </div>
-                  ))}
-                </div>
+                  </div>
+                ) : (
+                  <ul class="r-list">
+                    {resolvers.map((r, i) => (
+                      <li
+                        key={r[ID_FIELD]}
+                        class={`r-row${dragIndex === i ? ' dragging' : ''}${dragOverIndex === i ? ' dragover' : ''}`}
+                        draggable
+                        onDragStart={(e) => {
+                          setDragIndex(i)
+                          if (e.dataTransfer) e.dataTransfer.effectAllowed = 'move'
+                        }}
+                        onDragOver={(e) => {
+                          e.preventDefault()
+                          setDragOverIndex(i)
+                        }}
+                        onDragLeave={() => setDragOverIndex((v) => (v === i ? -1 : v))}
+                        onDrop={(e) => {
+                          e.preventDefault()
+                          onDrop(i)
+                        }}
+                        onDragEnd={() => {
+                          setDragIndex(-1)
+                          setDragOverIndex(-1)
+                        }}
+                      >
+                        <button
+                          type="button"
+                          class="r-item"
+                          aria-current={i === selected ? 'true' : undefined}
+                          onClick={() => selectResolver(i)}
+                        >
+                          <span class="r-handle" aria-hidden="true" title="拖动排序">
+                            ∷
+                          </span>
+                          <span class="r-idx">{i + 1}</span>
+                          <span class={`r-label${r.name ? '' : ' unnamed'}`}>
+                            {resolverLabel(r)}
+                          </span>
+                          <span class="badge">{r.type || '?'}</span>
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                )}
                 <div class="master-foot">
                   <div class="add-wrap" ref={addWrapRef}>
-                    <button class="secondary" onClick={() => setAddOpen((v) => !v)}>
+                    <button
+                      ref={addTriggerRef}
+                      type="button"
+                      class="secondary"
+                      aria-haspopup="menu"
+                      aria-expanded={addOpen}
+                      aria-controls={addMenuId}
+                      onClick={() => setAddOpen((v) => !v)}
+                      onKeyDown={(e) => {
+                        if (!addOpen && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) {
+                          e.preventDefault()
+                          openFocusLastRef.current = e.key === 'ArrowUp'
+                          setAddOpen(true)
+                        }
+                      }}
+                    >
                       + 添加 ▾
                     </button>
                     {addOpen ? (
-                      <div class="add-menu">
+                      <div
+                        id={addMenuId}
+                        ref={addMenuRef}
+                        class="add-menu"
+                        role="menu"
+                        aria-label="添加解析器类型"
+                      >
                         {RESOLVER_TYPES.map((t) => (
-                          <button key={t} onClick={() => addResolver(t)}>
+                          <button
+                            key={t}
+                            type="button"
+                            role="menuitem"
+                            tabIndex={-1}
+                            onClick={() => addResolver(t)}
+                          >
                             {t}
                           </button>
                         ))}

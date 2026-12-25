@@ -167,7 +167,7 @@ test('清空全局缓存与单个 preloader 的缓存', async ({ page }) => {
 
   // 新建、还没保存的 preloader：按钮在但不可用
   await page.getByRole('button', { name: '+ 添加 ▾' }).click()
-  await page.locator('.add-menu').getByRole('button', { name: 'preloader' }).click()
+  await page.locator('.add-menu').getByRole('menuitem', { name: 'preloader' }).click()
   await expect(detailClear).toBeDisabled()
   await expect(page.locator('.detail').getByText('有名字且已保存的 preloader 才能清空缓存。')).toBeVisible()
 
@@ -391,4 +391,155 @@ test('页面宽度：1920 宽下页头与面板内容左对齐，内容宽 1232'
   const header = await contentBox('body > header')
   expect(header.width).toBe(1232)
   expect(await contentBox('dns-panel .panel')).toEqual(header)
+})
+
+test('无障碍：resolver 列表原生按钮、键盘选择与排序、拖拽及窄屏切换', async ({ page }) => {
+  await page.goto('/')
+  await page.evaluate((k) => localStorage.setItem('dns.apiKey', k), API_KEY)
+  await page.reload()
+  await page.waitForSelector('ul.r-list')
+
+  const list = page.locator('ul.r-list')
+  const rows = list.locator('> li.r-row')
+  const buttons = list.locator('button.r-item')
+  await expect(rows).toHaveCount(3)
+  await expect(buttons).toHaveCount(3)
+
+  // 无 aria-selected，当前选中项使用 aria-current="true"，拖拽手柄 aria-hidden="true"
+  await expect(list.locator('[aria-selected]')).toHaveCount(0)
+  await expect(buttons.nth(0)).toHaveAttribute('aria-current', 'true')
+  await expect(buttons.nth(1)).not.toHaveAttribute('aria-current', 'true')
+  await expect(buttons.nth(0).locator('.r-handle')).toHaveAttribute('aria-hidden', 'true')
+
+  // 键盘激活：焦点移到第二项并按 Enter / Space 切换
+  await buttons.nth(1).focus()
+  await page.keyboard.press('Enter')
+  await expect(buttons.nth(1)).toHaveAttribute('aria-current', 'true')
+  await expect(page.locator('.detail .detail-name')).toHaveText('public')
+
+  await buttons.nth(2).focus()
+  await page.keyboard.press('Space')
+  await expect(buttons.nth(2)).toHaveAttribute('aria-current', 'true')
+  await expect(page.locator('.detail .detail-name')).toHaveText('warm')
+
+  // 用 ↑ / ↓ 按钮键盘调整顺序
+  await page.getByRole('button', { name: '上移' }).click()
+  await expect(buttons.nth(1)).toContainText('warm')
+  await expect(buttons.nth(1)).toHaveAttribute('aria-current', 'true')
+  await page.getByRole('button', { name: '下移' }).click()
+  await expect(buttons.nth(2)).toContainText('warm')
+
+  // 拖拽排序（HTML5 drag-and-drop 仍在 li 上工作）
+  await rows.nth(2).dragTo(rows.nth(0))
+  await expect(buttons.nth(0)).toContainText('warm')
+  await expect(buttons.nth(0)).toHaveAttribute('aria-current', 'true')
+
+  // 窄屏 master-detail 切换仍正常
+  await page.setViewportSize({ width: 500, height: 800 })
+  await expect(page.locator('.master-detail')).toHaveAttribute('data-view', 'detail')
+  await page.getByRole('button', { name: '← 返回' }).click()
+  await expect(page.locator('.master-detail')).toHaveAttribute('data-view', 'list')
+  await buttons.nth(1).click()
+  await expect(page.locator('.master-detail')).toHaveAttribute('data-view', 'detail')
+})
+
+test('无障碍：queryType 芯片支持 fieldset/legend、键盘 Tab/Space 与可见焦点框', async ({ page }) => {
+  await page.goto('/')
+  await page.evaluate((k) => localStorage.setItem('dns.apiKey', k), API_KEY)
+  await page.reload()
+  await page.waitForSelector('ul.r-list')
+
+  // 第一项是 mock resolver，包含 queryType 分组
+  const group = page.locator('fieldset.qtype-field')
+  await expect(group).toBeVisible()
+  await expect(group.locator('legend')).toContainText('queryType')
+
+  const aCheckbox = group.getByRole('checkbox', { name: 'A', exact: true })
+  const aaaaCheckbox = group.getByRole('checkbox', { name: 'AAAA', exact: true })
+  await expect(aCheckbox).toBeChecked()
+  await expect(aaaaCheckbox).not.toBeChecked()
+
+  // 聚焦 A 复选框，确认 .qtype-chip:focus-within 有 2px --joy-focus 轮廓，且 Space 可切换
+  await aCheckbox.focus()
+  const aChipOutline = await group
+    .locator('.qtype-chip')
+    .first()
+    .evaluate((el) => {
+      const s = getComputedStyle(el)
+      return { style: s.outlineStyle, width: s.outlineWidth, color: s.outlineColor }
+    })
+  expect(aChipOutline.style).toBe('solid')
+  expect(aChipOutline.width).toBe('2px')
+  expect(aChipOutline.color).toBe(tokenRgb('--joy-focus'))
+
+  // Tab 到下一个复选框 (AAAA) 并用 Space 勾选
+  await page.keyboard.press('Tab')
+  await expect(aaaaCheckbox).toBeFocused()
+  await page.keyboard.press('Space')
+  await expect(aaaaCheckbox).toBeChecked()
+  await expect(group.locator('.qtype-chip', { hasText: /^AAAA$/ })).toHaveClass(/\bon\b/)
+
+  // 再按一次 Space 取消勾选
+  await page.keyboard.press('Space')
+  await expect(aaaaCheckbox).not.toBeChecked()
+})
+
+test('无障碍：+ 添加菜单 ARIA 角色、方向键循环导航与 Escape 恢复焦点', async ({ page }) => {
+  await page.goto('/')
+  await page.evaluate((k) => localStorage.setItem('dns.apiKey', k), API_KEY)
+  await page.reload()
+  await page.waitForSelector('ul.r-list')
+
+  const trigger = page.getByRole('button', { name: '+ 添加 ▾' })
+  await expect(trigger).toHaveAttribute('aria-haspopup', 'menu')
+  await expect(trigger).toHaveAttribute('aria-expanded', 'false')
+  await expect(trigger).toHaveAttribute('aria-controls', 'add-resolver-menu')
+
+  // 用键盘打开菜单，焦点自动进入第一个 menuitem
+  await trigger.focus()
+  await page.keyboard.press('Enter')
+  await expect(trigger).toHaveAttribute('aria-expanded', 'true')
+
+  const menu = page.locator('#add-resolver-menu[role="menu"]')
+  await expect(menu).toBeVisible()
+  const items = menu.getByRole('menuitem')
+  await expect(items).toHaveCount(6)
+  await expect(items.nth(0)).toHaveAttribute('tabindex', '-1')
+  await expect(items.nth(0)).toBeFocused()
+  await expect(items.nth(0)).toHaveText('forward')
+
+  // ArrowDown / End / Home / ArrowUp 循环导航
+  await page.keyboard.press('ArrowDown')
+  await expect(items.nth(1)).toBeFocused()
+  await expect(items.nth(1)).toHaveText('forward-group')
+
+  await page.keyboard.press('End')
+  await expect(items.nth(5)).toBeFocused()
+  await expect(items.nth(5)).toHaveText('file')
+
+  await page.keyboard.press('ArrowDown')
+  await expect(items.nth(0)).toBeFocused()
+
+  await page.keyboard.press('ArrowUp')
+  await expect(items.nth(5)).toBeFocused()
+
+  await page.keyboard.press('Home')
+  await expect(items.nth(0)).toBeFocused()
+
+  // Escape 关闭菜单并将焦点归还触发按钮
+  await page.keyboard.press('Escape')
+  await expect(menu).toHaveCount(0)
+  await expect(trigger).toHaveAttribute('aria-expanded', 'false')
+  await expect(trigger).toBeFocused()
+
+  // 再次打开并按 Enter 创建 filter resolver，确认新 filter 也有可访问的 queryType 芯片
+  await page.keyboard.press('ArrowDown')
+  await expect(menu).toBeVisible()
+  await page.keyboard.press('ArrowDown') // forward-group
+  await page.keyboard.press('ArrowDown') // preloader
+  await page.keyboard.press('ArrowDown') // filter
+  await expect(items.nth(3)).toHaveText('filter')
+  await page.keyboard.press('Enter')
+  await expect(menu).toHaveCount(0)
+  await expect(page.locator('fieldset.qtype-field legend')).toContainText('queryType')
 })

@@ -370,7 +370,6 @@
   background: var(--joy-surface);
   display: flex;
   flex-direction: column;
-  overflow: hidden;
 }
 
 .master-head {
@@ -380,43 +379,61 @@
   border-bottom: 1px solid var(--joy-border);
 }
 
-.r-list {
+.pico .r-list {
+  list-style: none;
+  margin: 0;
   padding: var(--joy-space-1);
   max-height: 26rem;
   overflow-y: auto;
 }
 
-.r-item {
+.pico .r-row {
+  list-style: none;
+  margin: 0 0 var(--joy-space-0_5);
+  padding: 0;
+}
+
+.pico .r-row.dragging {
+  opacity: 0.4;
+}
+
+.pico .r-row.dragover {
+  box-shadow: inset 0 2px 0 var(--joy-accent);
+}
+
+.pico .r-item {
+  width: 100%;
   display: flex;
   align-items: center;
   min-height: var(--joy-row);
+  height: auto;
   gap: var(--joy-space-1_5);
   padding: var(--joy-space-1) var(--joy-space-2);
+  margin: 0;
   border-radius: var(--joy-radius);
   border: 1px solid transparent;
+  background: transparent;
+  color: var(--joy-fg);
+  font-weight: 400;
+  text-align: left;
   cursor: pointer;
-  margin-bottom: var(--joy-space-0_5);
+  box-shadow: none;
   transition:
     background-color var(--joy-duration-fast) var(--joy-ease),
     border-color var(--joy-duration-fast) var(--joy-ease);
 }
 
-.r-item:hover {
+.pico .r-item:hover {
   background: var(--joy-hover);
+  border-color: transparent;
+  color: var(--joy-fg);
 }
 
-.r-item[aria-selected='true'] {
+.pico .r-item[aria-current='true'] {
   background: var(--joy-selected);
+  border-color: transparent;
   color: var(--joy-fg);
   font-weight: 500;
-}
-
-.r-item.dragging {
-  opacity: 0.4;
-}
-
-.r-item.dragover {
-  box-shadow: inset 0 2px 0 var(--joy-accent);
 }
 
 .r-handle {
@@ -490,7 +507,8 @@
   border-radius: var(--joy-radius-sm);
 }
 
-.pico .add-menu button:hover {
+.pico .add-menu button:hover,
+.pico .add-menu button:focus-visible {
   background: var(--joy-hover);
   color: var(--joy-fg);
 }
@@ -527,11 +545,21 @@
   margin-bottom: var(--joy-space-3);
 }
 
-.pico .field > label {
+.pico fieldset.field {
+  border: 0;
+  padding: 0;
+  margin: 0 0 var(--joy-space-3);
+  min-width: 0;
+}
+
+.pico .field > label,
+.pico fieldset.field > legend {
   display: block;
+  padding: 0;
   margin-bottom: var(--joy-space-1);
   color: var(--joy-muted);
   font-size: var(--joy-text-xs);
+  font-weight: 400;
 }
 
 .pico .field input[type='text'],
@@ -633,6 +661,7 @@
 }
 
 .pico .qtype-chip {
+  position: relative;
   display: inline-flex;
   align-items: center;
   height: var(--joy-control-sm);
@@ -657,8 +686,23 @@
   color: var(--joy-fg);
 }
 
+.pico .qtype-chip:focus-within {
+  outline: 2px solid var(--joy-focus);
+  outline-offset: 1px;
+}
+
+.sr-only,
 .pico .qtype-chip input {
-  display: none;
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
 }
 
 .pico .qtype-chip.on {
