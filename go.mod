@@ -5,7 +5,6 @@ go 1.27.5
 require (
 	github.com/AdguardTeam/dnscrypt v0.0.3
 	github.com/AdguardTeam/dnsproxy v0.87.1
-	github.com/XGFan/go-utils v0.0.0-20240318151539-025ddda1ce33
 	github.com/fsnotify/fsnotify v1.10.1
 	github.com/miekg/dns v1.1.74
 	github.com/quic-go/quic-go v0.66.0

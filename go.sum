@@ -4,8 +4,6 @@ github.com/AdguardTeam/dnsproxy v0.87.1 h1:pmdgloR+CbyhEwFjwZsSys/aq7QzGu6BeLUul
 github.com/AdguardTeam/dnsproxy v0.87.1/go.mod h1:hntcL1Q7RFW1i7QDprrudfzTif2vZDiybho3iat7JYs=
 github.com/AdguardTeam/golibs v0.35.22 h1:edAfdoDjGHE2WHbHg3Xcg0xRp2/JXjo5rpCSdFWALuM=
 github.com/AdguardTeam/golibs v0.35.22/go.mod h1:Rovm3RZry+uYswnZBJ/YayQAxVbA4H2+1YSXLNJ1/gI=
-github.com/XGFan/go-utils v0.0.0-20240318151539-025ddda1ce33 h1:r8c8n8gpbkJlRnNVoxLE7joej21/lc7CoDRexTA0sEg=
-github.com/XGFan/go-utils v0.0.0-20240318151539-025ddda1ce33/go.mod h1:hRhnBAxtHS7EDyBc0zLywkLoBp0U4zAFqVVlAmqDofQ=
 github.com/ameshkov/dnsstamps v1.0.3 h1:Srzik+J9mivH1alRACTbys2xOxs0lRH9qnTA7Y1OYVo=
 github.com/ameshkov/dnsstamps v1.0.3/go.mod h1:Ii3eUu73dx4Vw5O4wjzmT5+lkCwovjzaEZZ4gKyIH5A=
 github.com/bluele/gcache v0.0.2 h1:WcbfdXICg7G/DGBh1PFfcirkWOQV+v077yF1pSy3DGw=

@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"log"
 	"net"
-	"reflect"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -57,8 +56,7 @@ const (
 
 var mdnsGroup = &net.UDPAddr{IP: net.IPv4(224, 0, 0, 251), Port: 5353}
 
-// negMarker 是负缓存条目;必须与 util.None(零值 Msg)可区分,否则 Get 的 miss
-// 和"缓存的 miss"混为一谈。
+// negMarker 是负缓存条目占位值。
 var negMarker = func() dns.Msg {
 	m := dns.Msg{}
 	m.Rcode = dns.RcodeNameError
@@ -159,7 +157,7 @@ func (m *Mdns) Resolve(msg *dns.Msg) (*dns.Msg, error) {
 		res.SetReply(msg)
 		return res, nil
 	}
-	if cached := m.negCache.Get(question); !reflect.DeepEqual(cached, util.None) {
+	if _, ok := m.negCache.Get(question); ok {
 		return nxdomain(msg), nil
 	}
 	if m.dead.Load() {
