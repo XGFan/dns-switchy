@@ -5,7 +5,6 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
-	"reflect"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -56,7 +55,7 @@ func TestApiCacheClearGlobal(t *testing.T) {
 	if code != http.StatusOK || resp["ok"] != true {
 		t.Fatalf("got %d %v, want 200 ok", code, resp)
 	}
-	if got := srv.dnsCache.Get(q.Question[0]); !reflect.DeepEqual(got, util.None) {
+	if got, ok := srv.dnsCache.Get(q.Question[0]); ok {
 		t.Fatalf("global cache still holds %v", got)
 	}
 }
@@ -107,7 +106,7 @@ func TestApiCacheClearPreloader(t *testing.T) {
 	if got := calls.Load(); got != 3 {
 		t.Fatalf("upstream calls after clear = %d, want 3 (only warm re-resolves)", got)
 	}
-	if got := srv.dnsCache.Get(global.Question[0]); reflect.DeepEqual(got, util.None) {
+	if _, ok := srv.dnsCache.Get(global.Question[0]); !ok {
 		t.Fatal("clearing a preloader cache also dropped the global cache entry")
 	}
 }

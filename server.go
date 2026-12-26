@@ -8,7 +8,6 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"reflect"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -332,7 +331,7 @@ func (s *DnsSwitchyServer) dnsMsgHandler(resultWriter ResultWriter, msg *dns.Msg
 		resultWriter.Rcode(dns.RcodeFormatError)
 		return
 	}
-	if cached := s.dnsCache.Get(msg.Question[0]); !reflect.DeepEqual(cached, util.None) {
+	if cached, ok := s.dnsCache.Get(msg.Question[0]); ok {
 		resultWriter.Success("dnsCache", &cached)
 		return
 	}

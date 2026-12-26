@@ -111,12 +111,13 @@ type fakeCacheSetCall struct {
 
 type fakeCache struct {
 	getResult  dns.Msg
+	getOk      bool
 	setCalls   []fakeCacheSetCall
 	clearCalls int
 }
 
-func (c *fakeCache) Get(_ dns.Question) dns.Msg {
-	return c.getResult
+func (c *fakeCache) Get(_ dns.Question) (dns.Msg, bool) {
+	return c.getResult, c.getOk
 }
 
 func (c *fakeCache) Clear() {
@@ -337,7 +338,7 @@ func TestDnsMsgHandlerCacheHitBypassesResolvers(t *testing.T) {
 	query := makeQuery("Cache.Example.COM", dns.TypeA)
 	query.Id = 1234
 	cachedResp := makeAResponse(makeQuery("cache.example.com.", dns.TypeA), "1.1.1.1")
-	cache := &fakeCache{getResult: *cachedResp.Copy()}
+	cache := &fakeCache{getResult: *cachedResp.Copy(), getOk: true}
 
 	acceptCalls := 0
 	resolveCalls := 0
