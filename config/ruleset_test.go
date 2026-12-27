@@ -155,7 +155,7 @@ func TestLoadRulesetFileSentinelsAndCache(t *testing.T) {
 
 	t.Run("missing file without cache returns pending sentinel", func(t *testing.T) {
 		missing := filepath.Join(dir, "missing.yaml")
-		got := loadRulesetFile(missing)
+		got := loadRulesetFile(dir, "missing.yaml", missing)
 		want := []string{rulesetPendingSentinel}
 		if !reflect.DeepEqual(got, want) {
 			t.Fatalf("got %#v, want %#v", got, want)
@@ -172,7 +172,7 @@ func TestLoadRulesetFileSentinelsAndCache(t *testing.T) {
 		log.SetOutput(&logBuf)
 		defer log.SetOutput(origOut)
 
-		got1 := loadRulesetFile(path)
+		got1 := loadRulesetFile(dir, "cached.yaml", path)
 		want := []string{"cached.example.com"}
 		if !reflect.DeepEqual(got1, want) {
 			t.Fatalf("initial load = %#v, want %#v", got1, want)
@@ -184,7 +184,7 @@ func TestLoadRulesetFileSentinelsAndCache(t *testing.T) {
 		if err := os.Remove(path); err != nil {
 			t.Fatal(err)
 		}
-		got2 := loadRulesetFile(path)
+		got2 := loadRulesetFile(dir, "cached.yaml", path)
 		if !reflect.DeepEqual(got2, want) {
 			t.Fatalf("after delete = %#v, want cached %#v", got2, want)
 		}
@@ -195,7 +195,7 @@ func TestLoadRulesetFileSentinelsAndCache(t *testing.T) {
 		if err := os.WriteFile(empty, []byte("# only comments\n\n"), 0600); err != nil {
 			t.Fatal(err)
 		}
-		got := loadRulesetFile(empty)
+		got := loadRulesetFile(dir, "empty.txt", empty)
 		want := []string{rulesetEmptySentinel}
 		if !reflect.DeepEqual(got, want) {
 			t.Fatalf("got %#v, want %#v", got, want)
@@ -207,7 +207,7 @@ func TestLoadRulesetFileSentinelsAndCache(t *testing.T) {
 		if err := os.WriteFile(nonDomain, []byte("payload:\n  - IP-CIDR,192.0.2.0/24\n"), 0600); err != nil {
 			t.Fatal(err)
 		}
-		got := loadRulesetFile(nonDomain)
+		got := loadRulesetFile(dir, "nondomain.yaml", nonDomain)
 		want := []string{rulesetEmptySentinel}
 		if !reflect.DeepEqual(got, want) {
 			t.Fatalf("got %#v, want %#v", got, want)
@@ -238,7 +238,7 @@ resolvers:
     queryType: [AAAA, HTTPS]
     rule:
       - ruleset:a.yaml
-      - ruleset:` + r1 + `
+      - ruleset:./a.yaml
 `))
 	if err != nil {
 		t.Fatalf("ParseConfig(cfg1) error = %v", err)
@@ -284,6 +284,55 @@ func TestParseConfigRulesetRejectsHTTPAndEmpty(t *testing.T) {
 			_, err := ParseConfig(strings.NewReader("addr: \":1053\"\nresolvers:\n  - type: filter\n    rule:\n      - " + tt.rule + "\n"))
 			if err == nil {
 				t.Fatalf("expected error for %q, got nil", tt.rule)
+			}
+		})
+	}
+}
+
+func TestParseConfigRulesetConfinement(t *testing.T) {
+	parent := t.TempDir()
+	confDir := filepath.Join(parent, "conf")
+	outsideDir := filepath.Join(parent, "outside")
+	if err := os.MkdirAll(filepath.Join(confDir, "subdir"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(outsideDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	outsideFile := filepath.Join(outsideDir, "secret.yaml")
+	if err := os.WriteFile(outsideFile, []byte("payload:\n  - DOMAIN-SUFFIX,leaked.example\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outsideFile, filepath.Join(confDir, "escape.yaml")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(outsideDir, "nonexistent.yaml"), filepath.Join(confDir, "dangling-escape.yaml")); err != nil {
+		t.Fatal(err)
+	}
+
+	origBase := BasePath
+	BasePath = confDir
+	t.Cleanup(func() { BasePath = origBase })
+
+	tests := []struct {
+		name string
+		rule string
+	}{
+		{"absolute path", "ruleset:" + outsideFile},
+		{"parent traversal", "ruleset:../outside/secret.yaml"},
+		{"symlink escaping root", "ruleset:escape.yaml"},
+		{"dangling symlink escaping root", "ruleset:dangling-escape.yaml"},
+		{"directory non-regular", "ruleset:subdir"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cfg, err := ParseConfig(strings.NewReader("addr: \":1053\"\nresolvers:\n  - type: filter\n    rule:\n      - " + tt.rule + "\n"))
+			if err == nil {
+				t.Fatalf("expected confinement error for %q, got nil (RulesetPaths=%v)", tt.rule, cfg.RulesetPaths)
+			}
+			if strings.Contains(err.Error(), "no such file") {
+				t.Fatalf("error %q leaked raw OS ENOENT", err.Error())
 			}
 		})
 	}

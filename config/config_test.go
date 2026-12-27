@@ -2,14 +2,17 @@ package config
 
 import (
 	"bytes"
+	"errors"
 	"log"
 	"net"
 	"net/http"
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -807,5 +810,72 @@ resolvers:
 	}
 	if !strings.Contains(buf.String(), "dedup window") {
 		t.Fatalf("expected nftset_ttl warning mentioning the dedup window, got log: %q", buf.String())
+	}
+}
+
+func TestParseConfigIncludeConfinement(t *testing.T) {
+	parent := t.TempDir()
+	confDir := filepath.Join(parent, "conf")
+	outsideDir := filepath.Join(parent, "outside")
+	if err := os.MkdirAll(filepath.Join(confDir, "subdir"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(outsideDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	outsideFile := filepath.Join(outsideDir, "secret.rules")
+	if err := os.WriteFile(outsideFile, []byte("secret.example\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(confDir, "nested-escape.rules"), []byte("include:../outside/secret.rules\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outsideFile, filepath.Join(confDir, "escape.rules")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(outsideDir, "missing.rules"), filepath.Join(confDir, "dangling-escape.rules")); err != nil {
+		t.Fatal(err)
+	}
+	if runtime.GOOS != "windows" {
+		if err := syscall.Mkfifo(filepath.Join(confDir, "pipe.fifo"), 0o600); err != nil {
+			t.Fatalf("mkfifo: %v", err)
+		}
+	}
+
+	origBase := BasePath
+	BasePath = confDir
+	t.Cleanup(func() { BasePath = origBase })
+
+	tests := []struct {
+		name    string
+		rule    string
+		wantErr error
+	}{
+		{"absolute path", "include:" + outsideFile, ErrPathOutsideRoot},
+		{"parent traversal", "include:../outside/secret.rules", ErrPathOutsideRoot},
+		{"nested include traversal", "include:nested-escape.rules", ErrPathOutsideRoot},
+		{"symlink escaping root", "include:escape.rules", ErrPathOutsideRoot},
+		{"dangling symlink escaping root", "include:dangling-escape.rules", ErrPathOutsideRoot},
+		{"directory non-regular", "include:subdir", ErrNotRegularFile},
+	}
+	if runtime.GOOS != "windows" {
+		tests = append(tests, struct {
+			name    string
+			rule    string
+			wantErr error
+		}{"fifo non-regular", "include:pipe.fifo", ErrNotRegularFile})
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			_, err := ParseConfig(strings.NewReader("addr: \":1053\"\nresolvers:\n  - type: mock\n    answer: 1.1.1.1\n    rule:\n      - " + tt.rule + "\n"))
+			if !errors.Is(err, tt.wantErr) {
+				t.Fatalf("ParseConfig(%q) err = %v, want %v", tt.rule, err, tt.wantErr)
+			}
+			if strings.Contains(err.Error(), "no such file") {
+				t.Fatalf("error %q leaked raw OS ENOENT", err.Error())
+			}
+		})
 	}
 }

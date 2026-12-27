@@ -79,12 +79,27 @@ func (c *ConfigController) SetServer(server *DnsSwitchyServer) {
 	c.mu.Unlock()
 }
 
-// SetRulesetPaths replaces the watched ruleset path set for the active config.
+// SetRulesetPaths replaces the watched ruleset path set for the active config,
+// keeping only paths verified to reside within the config directory root.
 func (c *ConfigController) SetRulesetPaths(paths []string) {
+	var baseDir string
+	if c.path != "" {
+		if abs, err := filepath.Abs(c.path); err == nil {
+			baseDir = filepath.Dir(abs)
+		}
+	}
 	var cp []string
-	if len(paths) > 0 {
-		cp = make([]string, len(paths))
-		copy(cp, paths)
+	for _, p := range paths {
+		if baseDir != "" {
+			rel, err := filepath.Rel(baseDir, p)
+			if err != nil {
+				continue
+			}
+			if _, _, err := config.CheckConfinedFileOrNotExist(baseDir, rel); err != nil {
+				continue
+			}
+		}
+		cp = append(cp, p)
 	}
 	c.mu.Lock()
 	c.rulesetPaths = cp

@@ -3,8 +3,6 @@ package config
 import (
 	"fmt"
 	"log"
-	"os"
-	"path/filepath"
 	"regexp"
 	"sort"
 	"strings"
@@ -50,35 +48,33 @@ func loadRulesetCache(absPath string) ([]string, bool) {
 	return cp, true
 }
 
-// resolveRulesetPath resolves a local ruleset path relative to basePath.
-// HTTP/HTTPS URLs are rejected; ruleset only supports local files.
-func resolveRulesetPath(target, basePath string) (string, error) {
+// resolveRulesetPath validates and resolves a local ruleset path strictly
+// inside basePath using os.OpenRoot. HTTP/HTTPS URLs, absolute paths, parent
+// traversals, escaping symlinks, and non-regular files are rejected.
+func resolveRulesetPath(target, basePath string) (string, string, error) {
 	target = strings.TrimSpace(target)
 	if target == "" {
-		return "", fmt.Errorf("ruleset path is empty")
+		return "", "", fmt.Errorf("ruleset path is empty")
 	}
 	lower := strings.ToLower(target)
 	if strings.HasPrefix(lower, "http://") || strings.HasPrefix(lower, "https://") {
-		return "", fmt.Errorf("ruleset only supports local files, got URL: %s", target)
+		return "", "", fmt.Errorf("ruleset only supports local files, got URL: %s", target)
 	}
 
-	resolved := target
-	if basePath != "" && !filepath.IsAbs(resolved) {
-		resolved = filepath.Join(basePath, resolved)
-	}
-	abs, err := filepath.Abs(resolved)
+	relPath, absPath, err := CheckConfinedFileOrNotExist(basePath, target)
 	if err != nil {
-		return "", fmt.Errorf("resolve ruleset path %s fail: %w", target, err)
+		return "", "", fmt.Errorf("invalid ruleset path %q: %w", target, err)
 	}
-	return filepath.Clean(abs), nil
+	return relPath, absPath, nil
 }
 
-// loadRulesetFile reads and parses a local ruleset file without failing config
-// loading on I/O or parse errors. On failure it falls back to the last cached
-// successful result for absPath, or rulesetPendingSentinel if none exists. On
-// zero valid domain rules it returns rulesetEmptySentinel.
-func loadRulesetFile(absPath string) []string {
-	data, err := os.ReadFile(absPath)
+// loadRulesetFile reads and parses a local ruleset file inside basePath
+// without failing config loading on transient I/O or parse errors. On failure
+// it falls back to the last cached successful result for absPath, or
+// rulesetPendingSentinel if none exists. On zero valid domain rules it returns
+// rulesetEmptySentinel.
+func loadRulesetFile(basePath, relPath, absPath string) []string {
+	data, err := ReadConfinedFile(basePath, relPath, MaxLocalFileBytes)
 	if err != nil {
 		if cached, ok := loadRulesetCache(absPath); ok {
 			log.Printf("ruleset %s: load failed (%v); keeping %d cached rule(s)", absPath, err, len(cached))

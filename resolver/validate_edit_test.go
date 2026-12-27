@@ -2,25 +2,30 @@ package resolver
 
 import (
 	"dns-switchy/config"
+	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
 
 func TestStrictValidateForEditAcceptsValid(t *testing.T) {
-	hostsPath := filepath.Join(t.TempDir(), "hosts")
+	dir := t.TempDir()
+	hostsPath := filepath.Join(dir, "hosts")
 	if err := os.WriteFile(hostsPath, []byte("127.0.0.1 localhost\n"), 0600); err != nil {
 		t.Fatalf("write hosts file fail: %v", err)
 	}
 
 	err := StrictValidateForEdit(&config.SwitchyConfig{
+		BasePath: dir,
 		Resolvers: []config.ResolverConfig{
 			&config.FilterConfig{QueryType: []string{"A"}},
 			&config.MockConfig{Answer: "1.1.1.1"},
 			&config.FileConfig{
-				Location:        hostsPath,
+				Location:        "hosts",
 				RefreshInterval: time.Hour,
 				FileType:        "host",
 			},
@@ -51,11 +56,12 @@ func TestStrictValidateForEditAcceptsValid(t *testing.T) {
 }
 
 func TestStrictValidateForEditRejectsMissingFileLocation(t *testing.T) {
-	missing := filepath.Join(t.TempDir(), "does-not-exist")
+	dir := t.TempDir()
 	err := StrictValidateForEdit(&config.SwitchyConfig{
+		BasePath: dir,
 		Resolvers: []config.ResolverConfig{
 			&config.FileConfig{
-				Location:        missing,
+				Location:        "does-not-exist",
 				RefreshInterval: time.Hour,
 				FileType:        "host",
 			},
@@ -97,5 +103,74 @@ func TestStrictValidateForEditRejectsForwardWithNoUpstream(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), "no upstream") {
 		t.Fatalf("StrictValidateForEdit() error = %v, want substring %q", err, "no upstream")
+	}
+}
+
+func TestStrictValidateForEditFileConfinement(t *testing.T) {
+	parent := t.TempDir()
+	confDir := filepath.Join(parent, "conf")
+	outsideDir := filepath.Join(parent, "outside")
+	if err := os.MkdirAll(filepath.Join(confDir, "subdir"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(outsideDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	outsideFile := filepath.Join(outsideDir, "hosts-canary.txt")
+	if err := os.WriteFile(outsideFile, []byte("10.88.88.1 canary.example\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outsideFile, filepath.Join(confDir, "escape.txt")); err != nil {
+		t.Fatal(err)
+	}
+	if runtime.GOOS != "windows" {
+		if err := syscall.Mkfifo(filepath.Join(confDir, "pipe.fifo"), 0o600); err != nil {
+			t.Fatalf("mkfifo: %v", err)
+		}
+	}
+
+	validate := func(loc, fileType string) error {
+		return StrictValidateForEdit(&config.SwitchyConfig{
+			BasePath: confDir,
+			Resolvers: []config.ResolverConfig{
+				&config.FileConfig{
+					Location:        loc,
+					RefreshInterval: time.Minute,
+					FileType:        fileType,
+				},
+			},
+		})
+	}
+
+	// Uniform error for existing vs non-existing outside paths (no existence oracle).
+	errExisting := validate(outsideFile, "host")
+	errMissing := validate(filepath.Join(outsideDir, "does-not-exist.txt"), "host")
+	if !errors.Is(errExisting, config.ErrPathOutsideRoot) || !errors.Is(errMissing, config.ErrPathOutsideRoot) {
+		t.Fatalf("expected ErrPathOutsideRoot for both, got existing=%v missing=%v", errExisting, errMissing)
+	}
+	if strings.Contains(errExisting.Error(), "no such file") || strings.Contains(errMissing.Error(), "no such file") {
+		t.Fatalf("confinement error leaked OS ENOENT: existing=%v missing=%v", errExisting, errMissing)
+	}
+
+	if err := validate("../outside/hosts-canary.txt", "host"); !errors.Is(err, config.ErrPathOutsideRoot) {
+		t.Fatalf("parent traversal err = %v, want ErrPathOutsideRoot", err)
+	}
+	if err := validate("escape.txt", "host"); !errors.Is(err, config.ErrPathOutsideRoot) {
+		t.Fatalf("symlink escape err = %v, want ErrPathOutsideRoot", err)
+	}
+	if err := validate("subdir", "host"); !errors.Is(err, config.ErrNotRegularFile) {
+		t.Fatalf("directory err = %v, want ErrNotRegularFile", err)
+	}
+	if runtime.GOOS != "windows" {
+		if err := validate("pipe.fifo", "host"); !errors.Is(err, config.ErrNotRegularFile) {
+			t.Fatalf("fifo err = %v, want ErrNotRegularFile", err)
+		}
+	}
+	if err := validate("system", "host"); err != nil {
+		t.Fatalf("system host alias err = %v, want nil", err)
+	}
+	if err := validate("system", "lease"); err == nil {
+		t.Fatal("system lease location should be treated as a confined file, not OS hosts alias")
 	}
 }

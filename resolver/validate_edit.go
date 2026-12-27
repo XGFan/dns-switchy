@@ -2,9 +2,9 @@ package resolver
 
 import (
 	"dns-switchy/config"
+	"errors"
 	"fmt"
 	"net"
-	"os"
 	"strings"
 )
 
@@ -23,20 +23,24 @@ func StrictValidateForEdit(conf *config.SwitchyConfig) error {
 	if conf == nil {
 		return fmt.Errorf("nil config")
 	}
+	basePath := conf.BasePath
+	if basePath == "" {
+		basePath = config.BasePath
+	}
 	for i, rc := range conf.Resolvers {
-		if err := strictValidateResolver(rc); err != nil {
+		if err := strictValidateResolver(rc, basePath); err != nil {
 			return fmt.Errorf("resolver[%d]: %w", i, err)
 		}
 	}
 	return nil
 }
 
-func strictValidateResolver(rc config.ResolverConfig) error {
+func strictValidateResolver(rc config.ResolverConfig, basePath string) error {
 	switch rc.Type() {
 	case config.FILTER, config.MOCK:
 		return nil
 	case config.FILE:
-		return strictValidateFile(rc.(*config.FileConfig))
+		return strictValidateFile(rc.(*config.FileConfig), basePath)
 	case config.FORWARD, config.FORWARD_GROUP:
 		return strictValidateForward(rc.(*config.ForwardConfig))
 	case config.PRELOADER:
@@ -61,12 +65,16 @@ func strictValidateMdns(mc *config.MdnsConfig) error {
 	return nil
 }
 
-func strictValidateFile(fc *config.FileConfig) error {
-	// "system" is resolved to the OS hosts path at construction time; skip it.
-	if fc.Location == "" || fc.Location == "system" {
+func strictValidateFile(fc *config.FileConfig, basePath string) error {
+	location := strings.TrimSpace(fc.Location)
+	// "system" is resolved to the OS hosts path at construction time for host files.
+	if location == "" || (fc.FileType == "host" && location == "system") {
 		return nil
 	}
-	if _, err := os.Stat(fc.Location); err != nil {
+	if err := config.StatConfinedRegularFile(basePath, location); err != nil {
+		if errors.Is(err, config.ErrPathOutsideRoot) || errors.Is(err, config.ErrNotRegularFile) {
+			return fmt.Errorf("invalid file location %q: %w", fc.Location, err)
+		}
 		return fmt.Errorf("file location %q not accessible: %w", fc.Location, err)
 	}
 	return nil

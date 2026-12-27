@@ -214,6 +214,9 @@ type SwitchyConfig struct {
 	// RulesetPaths is the sorted, deduplicated set of absolute local paths
 	// referenced via ruleset: directives in this parsed config.
 	RulesetPaths []string
+	// BasePath is the config directory used to confine relative local file
+	// loaders (include:, ruleset:, and file resolvers).
+	BasePath string
 }
 
 // QueryLog 是查询日志级别：all 每条查询一行；errors 只记解析失败；off 不记。
@@ -446,6 +449,7 @@ func ParseConfig(contentReader io.Reader) (*SwitchyConfig, error) {
 		ApiKey:       apiKey,
 		QueryLog:     queryLog,
 		RulesetPaths: sortedSetKeys(rulesets),
+		BasePath:     basePath,
 	}, nil
 }
 
@@ -619,7 +623,7 @@ func parseRule(rules []string, visited map[string]struct{}, basePath string, rul
 			}
 
 			visited[resolvedTarget] = struct{}{}
-			targetRules, err := readIncludeRules(resolvedTarget, isHTTP)
+			targetRules, err := readIncludeRules(resolvedTarget, isHTTP, basePath)
 			if err != nil {
 				delete(visited, resolvedTarget)
 				return nil, err
@@ -632,14 +636,14 @@ func parseRule(rules []string, visited map[string]struct{}, basePath string, rul
 			parsedRules = append(parsedRules, nestedParsed...)
 
 		case "ruleset":
-			absPath, err := resolveRulesetPath(target, basePath)
+			relPath, absPath, err := resolveRulesetPath(target, basePath)
 			if err != nil {
 				return nil, err
 			}
 			if rulesets != nil {
 				rulesets[absPath] = struct{}{}
 			}
-			parsedRules = append(parsedRules, loadRulesetFile(absPath)...)
+			parsedRules = append(parsedRules, loadRulesetFile(basePath, relPath, absPath)...)
 
 		case "v2fly":
 			listName := strings.TrimSpace(target)
@@ -673,23 +677,17 @@ func resolveIncludeTarget(target string, basePath string) (string, bool, error) 
 		return parsedURL.String(), true, nil
 	}
 
-	resolvedTarget := target
-	if basePath != "" && !filepath.IsAbs(resolvedTarget) {
-		resolvedTarget = filepath.Join(basePath, resolvedTarget)
-	}
-	absoluteTarget, err := filepath.Abs(resolvedTarget)
+	relPath, err := ValidateConfinedRelPath(target)
 	if err != nil {
-		return "", false, fmt.Errorf("resolve include path %s fail: %w", target, err)
+		return "", false, fmt.Errorf("invalid include path %q: %w", target, err)
 	}
-	return filepath.Clean(absoluteTarget), false, nil
+	if strings.TrimSpace(basePath) == "" {
+		return "", false, fmt.Errorf("invalid include path %q: %w", target, ErrPathOutsideRoot)
+	}
+	return relPath, false, nil
 }
 
-func readIncludeRules(target string, isHTTP bool) ([]string, error) {
-	var (
-		reader io.ReadCloser
-		err    error
-	)
-
+func readIncludeRules(target string, isHTTP bool, basePath string) ([]string, error) {
 	if isHTTP {
 		resp, requestErr := includeHTTPClient.Get(target)
 		if requestErr != nil {
@@ -702,21 +700,20 @@ func readIncludeRules(target string, isHTTP bool) ([]string, error) {
 			}
 			return nil, fmt.Errorf("request include %s fail: status %s", target, resp.Status)
 		}
-		reader = resp.Body
-	} else {
-		reader, err = os.Open(target)
+		all, err := io.ReadAll(resp.Body)
+		closeErr := resp.Body.Close()
 		if err != nil {
-			return nil, fmt.Errorf("open include %s fail: %w", target, err)
+			return nil, fmt.Errorf("read include %s fail: %w", target, err)
 		}
+		if closeErr != nil {
+			return nil, fmt.Errorf("close include %s fail: %w", target, closeErr)
+		}
+		return strings.Split(string(all), "\n"), nil
 	}
 
-	all, err := io.ReadAll(reader)
-	closeErr := reader.Close()
+	all, err := ReadConfinedFile(basePath, target, MaxLocalFileBytes)
 	if err != nil {
-		return nil, fmt.Errorf("read include %s fail: %w", target, err)
-	}
-	if closeErr != nil {
-		return nil, fmt.Errorf("close include %s fail: %w", target, closeErr)
+		return nil, fmt.Errorf("open include %q fail: %w", target, err)
 	}
 	return strings.Split(string(all), "\n"), nil
 }
@@ -753,7 +750,7 @@ func fetchV2flyList(listName string) ([]string, error) {
 
 func downloadV2flyList(listName string) ([]string, error) {
 	v2flyURL := fmt.Sprintf("https://raw.githubusercontent.com/v2fly/domain-list-community/release/%s.txt", listName)
-	return readIncludeRules(v2flyURL, true)
+	return readIncludeRules(v2flyURL, true, "")
 }
 
 func parseV2flyRules(lines []string) []string {

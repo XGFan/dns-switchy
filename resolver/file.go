@@ -6,7 +6,6 @@ import (
 	"github.com/miekg/dns"
 	"log"
 	"net"
-	"os"
 	"reflect"
 	"regexp"
 	"runtime"
@@ -55,7 +54,9 @@ type DomainQuery struct {
 
 type FileResolver struct {
 	NoCache
+	basePath      string
 	location      string
+	isSystem      bool
 	mu            sync.RWMutex
 	inMemory      QueryMap
 	inConfig      QueryMap
@@ -89,7 +90,18 @@ func (fileResolver *FileResolver) start() {
 }
 
 func (fileResolver *FileResolver) update() {
-	file, e := os.ReadFile(fileResolver.location)
+	if fileResolver.location == "" {
+		return
+	}
+	var (
+		file []byte
+		e    error
+	)
+	if fileResolver.isSystem {
+		file, e = config.ReadRegularFileLimited(fileResolver.location, config.MaxLocalFileBytes)
+	} else {
+		file, e = config.ReadConfinedFile(fileResolver.basePath, fileResolver.location, config.MaxLocalFileBytes)
+	}
 	if e != nil {
 		log.Println(e)
 		return
@@ -196,35 +208,53 @@ func (h Hosts) Parse(content string) QueryMap {
 	return inMemory
 }
 
-func NewFile(config *config.FileConfig) (*FileResolver, error) {
+func NewFile(fc *config.FileConfig) (*FileResolver, error) {
+	return newFileWithBasePath(fc, config.BasePath)
+}
+
+func newFileWithBasePath(fc *config.FileConfig, basePath string) (*FileResolver, error) {
+	if basePath == "" {
+		basePath = config.BasePath
+	}
 	var fileParser FileParser
-	var location = config.Location
-	switch config.FileType {
+	var location = strings.TrimSpace(fc.Location)
+	isSystem := false
+	switch fc.FileType {
 	case "host":
 		fileParser = &Hosts{}
 		if location == "system" {
 			location = getSystemLocation()
+			isSystem = true
 		}
 	case "lease":
 		fileParser = &Lease{
-			domain: config.ExtraConfig["domain"],
+			domain: fc.ExtraConfig["domain"],
 		}
 	default:
-		return nil, fmt.Errorf("unknown file type: %s", config.FileType)
+		return nil, fmt.Errorf("unknown file type: %s", fc.FileType)
 	}
-	if config.RefreshInterval <= 0 {
-		return nil, fmt.Errorf("refreshInterval must greater than zero: %v", config)
+	if !isSystem && location != "" {
+		relPath, _, err := config.CheckConfinedFileOrNotExist(basePath, location)
+		if err != nil {
+			return nil, fmt.Errorf("invalid file location %q: %w", fc.Location, err)
+		}
+		location = relPath
+	}
+	if fc.RefreshInterval <= 0 {
+		return nil, fmt.Errorf("refreshInterval must greater than zero: %v", fc)
 	}
 	resolver := &FileResolver{
+		basePath:      basePath,
 		location:      location,
+		isSystem:      isSystem,
 		inMemory:      nil,
-		inConfig:      fileParser.Parse(config.ExtraContent),
-		refreshTicker: time.NewTicker(config.RefreshInterval),
+		inConfig:      fileParser.Parse(fc.ExtraContent),
+		refreshTicker: time.NewTicker(fc.RefreshInterval),
 		fileParser:    fileParser,
 		stop:          make(chan struct{}),
 		done:          make(chan struct{}),
-		nftSet:        config.NftSet,
-		nftSetTTL:     config.NftSetTTL,
+		nftSet:        fc.NftSet,
+		nftSetTTL:     fc.NftSetTTL,
 	}
 	resolver.update()
 	go resolver.start()

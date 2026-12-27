@@ -404,3 +404,170 @@ func genLen(g *resolverGen) int {
 	}
 	return len(g.resolvers)
 }
+
+func TestConfigAPIConfinesLocalFileLoaders(t *testing.T) {
+	parent := t.TempDir()
+	confDir := filepath.Join(parent, "conf")
+	outsideDir := filepath.Join(parent, "outside")
+	if err := os.MkdirAll(filepath.Join(confDir, "rules"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(outsideDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	cfgPath := filepath.Join(confDir, "config.yaml")
+	if err := os.WriteFile(cfgPath, []byte(sampleConfig), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// Valid in-root files
+	if err := os.WriteFile(filepath.Join(confDir, "rules", "corp.txt"), []byte("corp.example\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(confDir, "rules", "corp.yaml"), []byte("payload:\n  - DOMAIN-SUFFIX,corp.example\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(confDir, "local.hosts"), []byte("10.1.2.3 local.example\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	// Outside canary files + escaping symlinks inside confDir
+	outsideInclude := filepath.Join(outsideDir, "include-canary.txt")
+	outsideRuleset := filepath.Join(outsideDir, "ruleset-canary.yaml")
+	outsideHosts := filepath.Join(outsideDir, "hosts-canary.txt")
+	if err := os.WriteFile(outsideInclude, []byte("canary.example\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(outsideRuleset, []byte("payload:\n  - DOMAIN-SUFFIX,canary.example\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(outsideHosts, []byte("10.88.88.1 canary.example\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outsideInclude, filepath.Join(confDir, "escape-include.txt")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outsideRuleset, filepath.Join(confDir, "escape-ruleset.yaml")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outsideHosts, filepath.Join(confDir, "escape-hosts.txt")); err != nil {
+		t.Fatal(err)
+	}
+
+	server := &DnsSwitchyServer{dnsCache: &util.NoCache{}}
+	server.gen.Store(&resolverGen{})
+	ctl := NewConfigController(cfgPath, server, nil)
+	server.configCtl = ctl
+	ts := httptest.NewServer(server.httpMux())
+	defer ts.Close()
+
+	t.Run("valid in-root include, ruleset, and file resolver pass validate", func(t *testing.T) {
+		body := `{"resolvers":[
+			{"type":"mock","rule":["include:rules/corp.txt"],"answer":"10.0.0.1"},
+			{"type":"filter","rule":["ruleset:rules/corp.yaml"]},
+			{"type":"file","fileType":"host","location":"local.hosts","refreshInterval":"10s"},
+			{"type":"file","fileType":"host","location":"system","refreshInterval":"10s"}
+		]}`
+		resp := doJSON(t, ts, http.MethodPost, "/api/config/validate", body, nil)
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("status = %d, want 200; body=%s", resp.StatusCode, readAll(t, resp))
+		}
+	})
+
+	rejectCases := []struct {
+		name       string
+		body       string
+		wantStatus int
+	}{
+		{
+			name:       "include parent traversal",
+			body:       `{"resolvers":[{"type":"mock","rule":["include:../outside/include-canary.txt"],"answer":"10.88.88.1"}]}`,
+			wantStatus: http.StatusBadRequest,
+		},
+		{
+			name:       "include absolute path",
+			body:       `{"resolvers":[{"type":"mock","rule":["include:` + outsideInclude + `"],"answer":"10.88.88.1"}]}`,
+			wantStatus: http.StatusBadRequest,
+		},
+		{
+			name:       "include symlink escape",
+			body:       `{"resolvers":[{"type":"mock","rule":["include:escape-include.txt"],"answer":"10.88.88.1"}]}`,
+			wantStatus: http.StatusBadRequest,
+		},
+		{
+			name:       "ruleset parent traversal",
+			body:       `{"resolvers":[{"type":"filter","rule":["ruleset:../outside/ruleset-canary.yaml"]}]}`,
+			wantStatus: http.StatusBadRequest,
+		},
+		{
+			name:       "ruleset absolute path",
+			body:       `{"resolvers":[{"type":"filter","rule":["ruleset:` + outsideRuleset + `"]}]}`,
+			wantStatus: http.StatusBadRequest,
+		},
+		{
+			name:       "ruleset symlink escape",
+			body:       `{"resolvers":[{"type":"filter","rule":["ruleset:escape-ruleset.yaml"]}]}`,
+			wantStatus: http.StatusBadRequest,
+		},
+		{
+			name:       "file absolute path",
+			body:       `{"resolvers":[{"type":"file","fileType":"host","location":"` + outsideHosts + `","refreshInterval":"10s"}]}`,
+			wantStatus: http.StatusConflict,
+		},
+		{
+			name:       "file parent traversal",
+			body:       `{"resolvers":[{"type":"file","fileType":"host","location":"../outside/hosts-canary.txt","refreshInterval":"10s"}]}`,
+			wantStatus: http.StatusConflict,
+		},
+		{
+			name:       "file symlink escape",
+			body:       `{"resolvers":[{"type":"file","fileType":"host","location":"escape-hosts.txt","refreshInterval":"10s"}]}`,
+			wantStatus: http.StatusConflict,
+		},
+	}
+
+	version := getVersion(t, ts)
+	for _, tc := range rejectCases {
+		t.Run("validate/"+tc.name, func(t *testing.T) {
+			resp := doJSON(t, ts, http.MethodPost, "/api/config/validate", tc.body, nil)
+			if resp.StatusCode != tc.wantStatus {
+				t.Fatalf("validate status = %d, want %d; body=%s", resp.StatusCode, tc.wantStatus, readAll(t, resp))
+			}
+			m := decodeBody(t, resp)
+			errMsg, _ := m["error"].(string)
+			if !strings.Contains(errMsg, "relative path within the config directory") {
+				t.Fatalf("error = %q, want uniform confinement error", errMsg)
+			}
+			if strings.Contains(errMsg, "no such file") || strings.Contains(errMsg, "stat ") {
+				t.Fatalf("error = %q leaked raw OS error", errMsg)
+			}
+		})
+
+		t.Run("post/"+tc.name, func(t *testing.T) {
+			// Inject version into body for POST /api/config
+			postBody := `{"version":"` + version + `",` + tc.body[1:]
+			resp := doJSON(t, ts, http.MethodPost, "/api/config", postBody, nil)
+			if resp.StatusCode != tc.wantStatus {
+				t.Fatalf("POST status = %d, want %d; body=%s", resp.StatusCode, tc.wantStatus, readAll(t, resp))
+			}
+			m := decodeBody(t, resp)
+			errMsg, _ := m["error"].(string)
+			if !strings.Contains(errMsg, "relative path within the config directory") {
+				t.Fatalf("error = %q, want uniform confinement error", errMsg)
+			}
+		})
+	}
+
+	t.Run("SetRulesetPaths filters out-of-root paths", func(t *testing.T) {
+		inRoot := filepath.Join(confDir, "rules", "corp.yaml")
+		ctl.SetRulesetPaths([]string{
+			inRoot,
+			outsideRuleset,
+			filepath.Join(confDir, "escape-ruleset.yaml"),
+		})
+		got := ctl.RulesetPaths()
+		if len(got) != 1 || got[0] != inRoot {
+			t.Fatalf("RulesetPaths() = %v, want [%s]", got, inRoot)
+		}
+	})
+}

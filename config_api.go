@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"strings"
 
@@ -143,7 +144,7 @@ func (s *DnsSwitchyServer) handleConfigPost(w http.ResponseWriter, r *http.Reque
 		return
 	}
 
-	newBytes, conf, stage, verr := buildAndValidate(doc, req.Resolvers)
+	newBytes, conf, stage, verr := buildAndValidate(doc, req.Resolvers, s.configCtl.path)
 	if verr != nil {
 		writeJSON(w, validationStatus(stage), map[string]interface{}{"ok": false, "stage": stage, "error": verr.Error()})
 		return
@@ -190,7 +191,7 @@ func (s *DnsSwitchyServer) apiConfigValidateHandler(w http.ResponseWriter, r *ht
 		http.Error(w, lerr.Error(), http.StatusInternalServerError)
 		return
 	}
-	_, _, stage, verr := buildAndValidate(doc, req.Resolvers)
+	_, _, stage, verr := buildAndValidate(doc, req.Resolvers, s.configCtl.path)
 	if verr != nil {
 		writeJSON(w, validationStatus(stage), map[string]interface{}{"valid": false, "stage": stage, "error": verr.Error()})
 		return
@@ -225,7 +226,7 @@ func (s *DnsSwitchyServer) loadCurrentDoc() (*yaml.Node, string, error) {
 //
 // Any resolver set constructed purely for validation is Closed here so its
 // tickers/goroutines do not leak.
-func buildAndValidate(doc *yaml.Node, resolversJSON []interface{}) (newBytes []byte, conf *config.SwitchyConfig, stage string, err error) {
+func buildAndValidate(doc *yaml.Node, resolversJSON []interface{}, configPath string) (newBytes []byte, conf *config.SwitchyConfig, stage string, err error) {
 	resolversNode := jsonValueToNode(resolversJSON)
 	if resolversNode.Kind != yaml.SequenceNode {
 		return nil, nil, "body", errors.New("resolvers must be an array")
@@ -237,7 +238,11 @@ func buildAndValidate(doc *yaml.Node, resolversJSON []interface{}) (newBytes []b
 	if err != nil {
 		return nil, nil, "parse", err
 	}
-	conf, err = config.ParseConfig(bytes.NewReader(newBytes))
+	var reader io.Reader = bytes.NewReader(newBytes)
+	if configPath != "" {
+		reader = namedBytesReader{Reader: bytes.NewReader(newBytes), name: configPath}
+	}
+	conf, err = config.ParseConfig(reader)
 	if err != nil {
 		return nil, nil, "parse", err
 	}

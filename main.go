@@ -71,7 +71,7 @@ func main() {
 		}
 		configChan <- newConfig
 	})
-	newRulesetWatcher(controller.RulesetPaths, controller.ReloadRulesets).Start(retryCtx, rulesetWatchInterval)
+	newRulesetWatcherWithBase(filepath.Dir(absPath), controller.RulesetPaths, controller.ReloadRulesets).Start(retryCtx, rulesetWatchInterval)
 
 	var runningServer *DnsSwitchyServer
 	for newConfig := range configChan {

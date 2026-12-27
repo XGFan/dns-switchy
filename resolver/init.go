@@ -7,9 +7,13 @@ import (
 )
 
 func CreateResolvers(conf *config.SwitchyConfig) ([]DnsResolver, error) {
+	basePath := conf.BasePath
+	if basePath == "" {
+		basePath = config.BasePath
+	}
 	l := make([]DnsResolver, 0)
 	for _, resolverConfig := range conf.Resolvers {
-		resolver, err := createResolver(resolverConfig)
+		resolver, err := createResolver(resolverConfig, basePath)
 		if err != nil {
 			// Constructing a resolver may already have started goroutines/tickers
 			// (NewPreloader/NewFile). Close everything built so far before bailing
@@ -25,12 +29,12 @@ func CreateResolvers(conf *config.SwitchyConfig) ([]DnsResolver, error) {
 	return l, nil
 }
 
-func createResolver(resolverConfig config.ResolverConfig) (DnsResolver, error) {
+func createResolver(resolverConfig config.ResolverConfig, basePath string) (DnsResolver, error) {
 	switch resolverConfig.Type() {
 	case config.FILTER:
 		return NewFilter(resolverConfig.(*config.FilterConfig))
 	case config.FILE:
-		return NewFile(resolverConfig.(*config.FileConfig))
+		return newFileWithBasePath(resolverConfig.(*config.FileConfig), basePath)
 	case config.FORWARD, config.FORWARD_GROUP:
 		return NewForward(resolverConfig.(*config.ForwardConfig))
 	case config.MOCK:

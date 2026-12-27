@@ -3,9 +3,10 @@ package main
 import (
 	"context"
 	"crypto/sha256"
+	"dns-switchy/config"
 	"encoding/hex"
 	"log"
-	"os"
+	"path/filepath"
 	"sync"
 	"time"
 )
@@ -15,6 +16,7 @@ const rulesetWatchInterval = 60 * time.Second
 // rulesetWatcher periodically checks referenced ruleset: files by content hash
 // (never mtime) and invokes onChange when any watched file's content changes.
 type rulesetWatcher struct {
+	baseDir  string
 	getPaths func() []string
 	onChange func() error
 
@@ -23,7 +25,12 @@ type rulesetWatcher struct {
 }
 
 func newRulesetWatcher(getPaths func() []string, onChange func() error) *rulesetWatcher {
+	return newRulesetWatcherWithBase("", getPaths, onChange)
+}
+
+func newRulesetWatcherWithBase(baseDir string, getPaths func() []string, onChange func() error) *rulesetWatcher {
 	return &rulesetWatcher{
+		baseDir:  baseDir,
 		getPaths: getPaths,
 		onChange: onChange,
 		hashes:   make(map[string]string),
@@ -36,7 +43,7 @@ func (w *rulesetWatcher) Seed() {
 	paths := w.getPaths()
 	next := make(map[string]string, len(paths))
 	for _, p := range paths {
-		next[p] = hashRulesetFile(p)
+		next[p] = w.hashFile(p)
 	}
 	w.mu.Lock()
 	w.hashes = next
@@ -52,7 +59,7 @@ func (w *rulesetWatcher) Check() bool {
 	paths := w.getPaths()
 	next := make(map[string]string, len(paths))
 	for _, p := range paths {
-		next[p] = hashRulesetFile(p)
+		next[p] = w.hashFile(p)
 	}
 
 	w.mu.Lock()
@@ -103,11 +110,24 @@ func (w *rulesetWatcher) Start(ctx context.Context, interval time.Duration) {
 	}()
 }
 
-// hashRulesetFile returns the hex SHA-256 of the file's bytes, or "" if the
-// file cannot be read. An empty (0-byte) file yields the SHA-256 of empty data,
-// so missing and empty files have distinct hashes.
-func hashRulesetFile(path string) string {
-	data, err := os.ReadFile(path)
+// hashFile returns the hex SHA-256 of the file's bytes, or "" if the file
+// cannot be read (or escapes baseDir / exceeds size limit / is non-regular).
+// An empty (0-byte) file yields the SHA-256 of empty data, so missing and empty
+// files have distinct hashes.
+func (w *rulesetWatcher) hashFile(path string) string {
+	var (
+		data []byte
+		err  error
+	)
+	if w.baseDir != "" {
+		rel, relErr := filepath.Rel(w.baseDir, path)
+		if relErr != nil {
+			return ""
+		}
+		data, err = config.ReadConfinedFile(w.baseDir, rel, config.MaxLocalFileBytes)
+	} else {
+		data, err = config.ReadRegularFileLimited(path, config.MaxLocalFileBytes)
+	}
 	if err != nil {
 		return ""
 	}

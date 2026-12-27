@@ -61,6 +61,9 @@ func TestFilterWithRulesetIntegration(t *testing.T) {
 	if err := os.WriteFile(normalPath, []byte("payload:\n  - DOMAIN-SUFFIX,blocked.example.com\n  - DOMAIN,exact.example.org\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
+	origBase := config.BasePath
+	config.BasePath = dir
+	t.Cleanup(func() { config.BasePath = origBase })
 
 	makeMsg := func(name string, qtype uint16) *dns.Msg {
 		m := new(dns.Msg)
@@ -76,7 +79,7 @@ resolvers:
     type: filter
     queryType: [AAAA, HTTPS]
     rule:
-      - ruleset:` + emptyPath + `
+      - ruleset:empty.yaml
 `))
 		if err != nil {
 			t.Fatalf("ParseConfig() error = %v", err)
@@ -101,7 +104,7 @@ resolvers:
     type: filter
     queryType: [AAAA, HTTPS]
     rule:
-      - ruleset:` + normalPath + `
+      - ruleset:rules.yaml
 `))
 		if err != nil {
 			t.Fatalf("ParseConfig() error = %v", err)

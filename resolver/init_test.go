@@ -72,7 +72,8 @@ func TestCreateResolversStopsOnFirstBadResolver(t *testing.T) {
 }
 
 func TestCreateResolverDispatchesReachableTypes(t *testing.T) {
-	hostsPath := filepath.Join(t.TempDir(), "hosts")
+	dir := t.TempDir()
+	hostsPath := filepath.Join(dir, "hosts")
 	if err := os.WriteFile(hostsPath, []byte("127.0.0.1 localhost\n"), 0600); err != nil {
 		t.Fatalf("write hosts file fail: %v", err)
 	}
@@ -95,7 +96,7 @@ func TestCreateResolverDispatchesReachableTypes(t *testing.T) {
 		{
 			name: "FILE",
 			cfg: &config.FileConfig{
-				Location:        hostsPath,
+				Location:        "hosts",
 				RefreshInterval: time.Hour,
 				FileType:        "host",
 			},
@@ -151,7 +152,7 @@ func TestCreateResolverDispatchesReachableTypes(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			resolver, err := createResolver(tt.cfg)
+			resolver, err := createResolver(tt.cfg, dir)
 			if err != nil {
 				t.Fatalf("createResolver() error = %v", err)
 			}
@@ -164,7 +165,7 @@ func TestCreateResolverDispatchesReachableTypes(t *testing.T) {
 }
 
 func TestCreateResolverUnknownTypeFails(t *testing.T) {
-	_, err := createResolver(unknownResolverConfig{})
+	_, err := createResolver(unknownResolverConfig{}, "")
 	if err == nil {
 		t.Fatal("createResolver() error = nil, want failure")
 	}
