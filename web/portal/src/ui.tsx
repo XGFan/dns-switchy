@@ -1,4 +1,5 @@
-import { useState } from 'preact/hooks'
+import type { ComponentChildren } from 'preact'
+import { useId, useState } from 'preact/hooks'
 import type { Api } from './api'
 
 /** 操作结果提示的状态：ok / error 渲染成提示条，conflict 由保存流程单独处理。 */
@@ -6,6 +7,57 @@ export interface Status {
   kind: '' | 'ok' | 'error' | 'conflict'
   msg?: string
   detail?: string
+}
+
+export interface FieldProps {
+  label: string
+  hint?: string
+  style?: string
+  children: (id: string) => ComponentChildren
+}
+
+/** 单个表单字段：自动生成唯一 id 并用 <label for> 绑定控件，避免多个 shadow root 或重复块撞 id。 */
+export function Field({ label, hint, style, children }: FieldProps) {
+  const id = useId()
+  return (
+    <div class="field" style={style}>
+      <label for={id}>
+        {label}
+        {hint ? (
+          <>
+            {' '}
+            <span class="hint">{hint}</span>
+          </>
+        ) : null}
+      </label>
+      {children(id)}
+    </div>
+  )
+}
+
+export interface FieldGroupProps {
+  legend: string
+  hint?: string
+  style?: string
+  children: ComponentChildren
+}
+
+/** 成组控件或可重复列表：用语义化 <fieldset>/<legend> 替代裸 <label> 标题。 */
+export function FieldGroup({ legend, hint, style, children }: FieldGroupProps) {
+  return (
+    <fieldset class="field" style={style}>
+      <legend>
+        {legend}
+        {hint ? (
+          <>
+            {' '}
+            <span class="hint">{hint}</span>
+          </>
+        ) : null}
+      </legend>
+      {children}
+    </fieldset>
+  )
 }
 
 export function Spinner({ label }: { label?: string }) {
@@ -58,17 +110,19 @@ export function KeyPrompt({ api, onSubmit }: { api: Api; onSubmit: () => void })
         <strong>需要 API key</strong>
         <code>服务端配置了 api_key，请求需带 X-Api-Key。填入后会存在本浏览器。</code>
       </div>
-      <div class="field">
-        <label>API key</label>
-        <input
-          type="password"
-          value={value}
-          autocomplete="off"
-          spellcheck={false}
-          onInput={(e) => setValue((e.target as HTMLInputElement).value)}
-          placeholder="config.yaml 里的 api_key"
-        />
-      </div>
+      <Field label="API key">
+        {(id) => (
+          <input
+            id={id}
+            type="password"
+            value={value}
+            autocomplete="off"
+            spellcheck={false}
+            onInput={(e) => setValue((e.target as HTMLInputElement).value)}
+            placeholder="config.yaml 里的 api_key"
+          />
+        )}
+      </Field>
       <button type="submit">保存并重试</button>
     </form>
   )

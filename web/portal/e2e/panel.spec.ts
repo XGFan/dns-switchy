@@ -392,3 +392,121 @@ test('页面宽度：1920 宽下页头与面板内容左对齐，内容宽 1232'
   expect(header.width).toBe(1232)
   expect(await contentBox('dns-panel .panel')).toEqual(header)
 })
+
+test('无障碍表单原语：KeyPrompt 与 ResolverForm 的 label/fieldset/aria-label 与重复 key 报错', async ({
+  page,
+}) => {
+  await page.goto('/')
+  await expect(page.locator('.section-lookup')).toBeVisible()
+
+  // ── KeyPrompt：label for/id 关联，点击 label 可聚焦密码框 ──
+  await page.getByLabel('域名').fill('e2e.example')
+  await page.getByRole('button', { name: '查询' }).click()
+  const keyInput = page.getByLabel('API key', { exact: true })
+  await expect(keyInput).toBeVisible()
+  await page.locator('.key-prompt label', { hasText: 'API key' }).click()
+  await expect(keyInput).toBeFocused()
+  await keyInput.fill(API_KEY)
+  await page.getByRole('button', { name: '保存并重试' }).click()
+  await page.waitForSelector('.r-item')
+
+  const detail = page.locator('.detail')
+
+  // ── mock resolver：name / answer 静态标签，rule / queryType 使用 fieldset/legend，行按钮与拖拽手柄 ──
+  await page.locator('.r-item').first().click()
+  await expect(detail.getByLabel(/^name\b/)).toBeVisible()
+  await expect(detail.getByLabel(/^answer\b/)).toBeVisible()
+  // 点击 label 聚焦对应控件
+  await detail.locator('label', { hasText: /^answer\b/ }).click()
+  await expect(detail.getByLabel(/^answer\b/)).toBeFocused()
+
+  const ruleGroup = detail.getByRole('group', { name: /^rule\b/ })
+  await expect(ruleGroup).toBeVisible()
+  await expect(detail.getByRole('group', { name: /^queryType\b/ })).toBeVisible()
+  // fieldset 无边框回归
+  expect(
+    await ruleGroup.evaluate((el) => getComputedStyle(el).borderTopWidth)
+  ).toBe('0px')
+
+  // 动态 rule 输入与按钮 accessible name + 拖拽手柄 aria-hidden
+  await expect(detail.getByLabel('rule 1', { exact: true })).toHaveValue('e2e.example')
+  await expect(detail.locator('.lr-handle').first()).toHaveAttribute('aria-hidden', 'true')
+  await expect(detail.getByRole('button', { name: '上移规则 1' })).toBeDisabled()
+  await expect(detail.getByRole('button', { name: '下移规则 1' })).toBeDisabled()
+  await expect(detail.getByRole('button', { name: '删除规则 1' })).toBeVisible()
+
+  await detail.getByRole('button', { name: '+ 添加规则' }).click()
+  await detail.getByLabel('rule 2', { exact: true }).fill('second.example')
+  await expect(detail.getByRole('button', { name: '上移规则 2' })).toBeEnabled()
+  await expect(detail.getByRole('button', { name: '下移规则 1' })).toBeEnabled()
+
+  // ── forward resolver：ttl / url / Advanced 里的 config.timeout / config.serverIP / nftset ──
+  await page.locator('.r-item', { hasText: 'public' }).click()
+  await expect(detail.getByLabel(/^ttl\b/)).toBeVisible()
+  await expect(detail.getByLabel(/^url\b/)).toHaveValue('223.5.5.5')
+  await detail.locator('details.adv > summary').click()
+  await expect(detail.getByLabel('config.timeout', { exact: true })).toBeVisible()
+  await expect(detail.getByLabel(/^nftset\b/)).toBeVisible()
+  await expect(detail.getByLabel('nftset_ttl', { exact: true })).toBeVisible()
+  await expect(detail.getByRole('group', { name: /^config\.serverIP\b/ })).toBeVisible()
+  await detail.getByRole('button', { name: '+ serverIP' }).click()
+  await detail.getByLabel('config.serverIP 1', { exact: true }).fill('8.8.8.8')
+  await expect(detail.getByRole('button', { name: '移除 serverIP 1' })).toBeVisible()
+
+  // ── forward-group：多个 upstream 块生成唯一 id，嵌套 fieldset/legend ──
+  await page.getByRole('button', { name: '+ 添加 ▾' }).click()
+  await page.locator('.add-menu').getByRole('button', { name: 'forward-group' }).click()
+  await expect(detail.getByRole('group', { name: /^upstreams\b/ })).toBeVisible()
+  await detail.getByRole('button', { name: '+ 添加 upstream' }).click()
+
+  const upstreamUrls = detail.getByLabel('url', { exact: true })
+  await expect(upstreamUrls).toHaveCount(2)
+  const id0 = await upstreamUrls.nth(0).getAttribute('id')
+  const id1 = await upstreamUrls.nth(1).getAttribute('id')
+  expect(id0).toBeTruthy()
+  expect(id1).toBeTruthy()
+  expect(id0).not.toBe(id1)
+
+  await expect(detail.getByRole('button', { name: '移除 upstream 1' })).toBeVisible()
+  await expect(detail.getByRole('button', { name: '移除 upstream 2' })).toBeVisible()
+  await detail.locator('.upstream-block').first().getByRole('button', { name: '+ serverIP' }).click()
+  await expect(detail.getByLabel('upstream 1 config.serverIP 1', { exact: true })).toBeVisible()
+  await expect(detail.getByRole('button', { name: '移除 upstream 1 serverIP 1' })).toBeVisible()
+
+  // ── file resolver：select / textarea 标签关联 + extraConfig 重复 key 错误链接 ──
+  await page.getByRole('button', { name: '+ 添加 ▾' }).click()
+  await page.locator('.add-menu').getByRole('button', { name: 'file' }).click()
+  await expect(detail.getByLabel('fileType', { exact: true })).toBeVisible()
+  await expect(detail.getByLabel('refreshInterval', { exact: true })).toBeVisible()
+  await expect(detail.getByLabel(/^location\b/)).toBeVisible()
+  await detail.locator('details.adv > summary').first().click()
+  await expect(detail.getByLabel(/^extraContent\b/)).toBeVisible()
+  await expect(detail.getByRole('group', { name: /^extraConfig\b/ })).toBeVisible()
+
+  await detail.getByRole('button', { name: '+ key/value' }).click()
+  await detail.getByRole('button', { name: '+ key/value' }).click()
+  await detail.getByRole('button', { name: '+ key/value' }).click()
+
+  const k1 = detail.getByLabel('extraConfig key 1', { exact: true })
+  const v1 = detail.getByLabel('extraConfig value 1', { exact: true })
+  const k2 = detail.getByLabel('extraConfig key 2', { exact: true })
+  const k3 = detail.getByLabel('extraConfig key 3', { exact: true })
+  await k1.fill('domain')
+  await v1.fill('lan')
+  await k2.fill('domain')
+  await k3.fill('other')
+
+  const alert = detail.getByRole('alert')
+  await expect(alert).toBeVisible()
+  await expect(alert).toContainText('重复的 key：domain')
+  const alertId = await alert.getAttribute('id')
+  expect(alertId).toBeTruthy()
+
+  await expect(k1).toHaveAttribute('aria-invalid', 'true')
+  await expect(k1).toHaveAttribute('aria-describedby', alertId!)
+  await expect(k2).toHaveAttribute('aria-invalid', 'true')
+  await expect(k2).toHaveAttribute('aria-describedby', alertId!)
+  await expect(k3).not.toHaveAttribute('aria-invalid', 'true')
+  await expect(k3).not.toHaveAttribute('aria-describedby', alertId!)
+  await expect(detail.getByRole('button', { name: '移除 extraConfig 第 1 项' })).toBeVisible()
+})

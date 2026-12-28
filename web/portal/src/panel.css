@@ -527,8 +527,17 @@
   margin-bottom: var(--joy-space-3);
 }
 
-.pico .field > label {
+.pico fieldset.field {
+  border: 0;
+  padding: 0;
+  margin: 0 0 var(--joy-space-3);
+  min-width: 0;
+}
+
+.pico .field > label,
+.pico fieldset.field > legend {
   display: block;
+  padding: 0;
   margin-bottom: var(--joy-space-1);
   color: var(--joy-muted);
   font-size: var(--joy-text-xs);
