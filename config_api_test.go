@@ -5,11 +5,13 @@ import (
 	"dns-switchy/util"
 	"encoding/json"
 	"io"
+	"log"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 )
 
@@ -403,4 +405,74 @@ func genLen(g *resolverGen) int {
 		return 0
 	}
 	return len(g.resolvers)
+}
+
+func TestConfigAPIBlocksSSRFIncludeAndSanitizesError(t *testing.T) {
+	var canaryHits atomic.Int32
+	canary := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		canaryHits.Add(1)
+		_, _ = w.Write([]byte("canary.example\n"))
+	}))
+	defer canary.Close()
+
+	var logBuf bytes.Buffer
+	origLog := log.Writer()
+	log.SetOutput(&logBuf)
+	t.Cleanup(func() { log.SetOutput(origLog) })
+
+	server, _, _ := newConfigEditorServer(t)
+	ts := httptest.NewServer(server.httpMux())
+	defer ts.Close()
+
+	canaryURL := canary.URL + "/ssrf-canary"
+
+	t.Run("validate", func(t *testing.T) {
+		logBuf.Reset()
+		body := `{"resolvers":[{"type":"filter","rule":["include:` + canaryURL + `"]}]}`
+		resp := doJSON(t, ts, http.MethodPost, "/api/config/validate", body, nil)
+		if resp.StatusCode != http.StatusBadRequest {
+			t.Fatalf("validate SSRF status = %d, want 400", resp.StatusCode)
+		}
+		m := decodeBody(t, resp)
+		if m["valid"] != false || m["stage"] != "parse" {
+			t.Fatalf("validate SSRF body = %v, want valid=false stage=parse", m)
+		}
+		errMsg, _ := m["error"].(string)
+		if errMsg != "failed to fetch include URL" {
+			t.Fatalf("validate SSRF error = %q, want sanitized generic message", errMsg)
+		}
+		if strings.Contains(errMsg, "127.0.0.1") || strings.Contains(errMsg, "ssrf-canary") {
+			t.Fatalf("validate SSRF error leaked target details: %q", errMsg)
+		}
+		if canaryHits.Load() != 0 {
+			t.Fatalf("canary received %d requests on validate, want 0", canaryHits.Load())
+		}
+		if !strings.Contains(logBuf.String(), canaryURL) {
+			t.Fatalf("expected server log to record detailed fetch error for %s, got %q", canaryURL, logBuf.String())
+		}
+	})
+
+	t.Run("post", func(t *testing.T) {
+		logBuf.Reset()
+		version := getVersion(t, ts)
+		body := `{"version":"` + version + `","resolvers":[{"type":"filter","rule":["include:` + canaryURL + `"]}]}`
+		resp := doJSON(t, ts, http.MethodPost, "/api/config", body, nil)
+		if resp.StatusCode != http.StatusBadRequest {
+			t.Fatalf("POST SSRF status = %d, want 400", resp.StatusCode)
+		}
+		m := decodeBody(t, resp)
+		if m["ok"] != false || m["stage"] != "parse" {
+			t.Fatalf("POST SSRF body = %v, want ok=false stage=parse", m)
+		}
+		errMsg, _ := m["error"].(string)
+		if errMsg != "failed to fetch include URL" {
+			t.Fatalf("POST SSRF error = %q, want sanitized generic message", errMsg)
+		}
+		if canaryHits.Load() != 0 {
+			t.Fatalf("canary received %d requests on POST, want 0", canaryHits.Load())
+		}
+		if !strings.Contains(logBuf.String(), canaryURL) {
+			t.Fatalf("expected server log to record detailed fetch error for %s, got %q", canaryURL, logBuf.String())
+		}
+	})
 }

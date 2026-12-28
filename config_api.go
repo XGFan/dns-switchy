@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"log"
 	"net/http"
 	"strings"
 
@@ -145,7 +146,7 @@ func (s *DnsSwitchyServer) handleConfigPost(w http.ResponseWriter, r *http.Reque
 
 	newBytes, conf, stage, verr := buildAndValidate(doc, req.Resolvers)
 	if verr != nil {
-		writeJSON(w, validationStatus(stage), map[string]interface{}{"ok": false, "stage": stage, "error": verr.Error()})
+		writeJSON(w, validationStatus(stage), map[string]interface{}{"ok": false, "stage": stage, "error": sanitizeValidationError(verr)})
 		return
 	}
 
@@ -192,7 +193,7 @@ func (s *DnsSwitchyServer) apiConfigValidateHandler(w http.ResponseWriter, r *ht
 	}
 	_, _, stage, verr := buildAndValidate(doc, req.Resolvers)
 	if verr != nil {
-		writeJSON(w, validationStatus(stage), map[string]interface{}{"valid": false, "stage": stage, "error": verr.Error()})
+		writeJSON(w, validationStatus(stage), map[string]interface{}{"valid": false, "stage": stage, "error": sanitizeValidationError(verr)})
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]interface{}{"valid": true})
@@ -255,6 +256,17 @@ func buildAndValidate(doc *yaml.Node, resolversJSON []interface{}) (newBytes []b
 		return nil, nil, "construct", serr
 	}
 	return newBytes, conf, "", nil
+}
+
+// sanitizeValidationError hides raw HTTP include fetch transport errors from
+// API responses while logging the full error server-side.
+func sanitizeValidationError(err error) string {
+	var fetchErr *config.IncludeFetchError
+	if errors.As(err, &fetchErr) {
+		log.Printf("config validation include fetch failed (%s): %v", fetchErr.Target, fetchErr)
+		return "failed to fetch include URL"
+	}
+	return err.Error()
 }
 
 // validationStatus maps a validation stage to its HTTP status: parse->400,

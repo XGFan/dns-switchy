@@ -9,6 +9,7 @@ import (
 	"log"
 	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -20,7 +21,143 @@ import (
 
 var BasePath string
 
-var includeHTTPClient = &http.Client{Timeout: 5 * time.Second}
+const (
+	includeHTTPTimeout      = 5 * time.Second
+	maxIncludeHTTPBytes     = 4 << 20 // 4 MiB
+	maxIncludeHTTPRedirects = 10
+)
+
+var (
+	cgnatPrefix   = netip.MustParsePrefix("100.64.0.0/10")
+	thisNetPrefix = netip.MustParsePrefix("0.0.0.0/8")
+)
+
+// IncludeFetchError indicates that fetching an HTTP(S) include rule failed.
+// API handlers can match it with errors.As to return a generic error to clients
+// while logging detailed transport errors on the server only.
+type IncludeFetchError struct {
+	Target string
+	Err    error
+}
+
+func (e *IncludeFetchError) Error() string {
+	return e.Err.Error()
+}
+
+func (e *IncludeFetchError) Unwrap() error {
+	return e.Err
+}
+
+// isBlockedIncludeIP returns true for non-public IP addresses that must not be
+// contacted when fetching HTTP(S) include rules (loopback, private, link-local,
+// multicast, unspecified, CGNAT 100.64.0.0/10, 0.0.0.0/8, and IPv4-mapped IPv6
+// equivalents).
+func isBlockedIncludeIP(addr netip.Addr) bool {
+	if !addr.IsValid() || addr.Zone() != "" {
+		return true
+	}
+	addr = addr.Unmap()
+	if addr.IsLoopback() ||
+		addr.IsPrivate() ||
+		addr.IsLinkLocalUnicast() ||
+		addr.IsLinkLocalMulticast() ||
+		addr.IsInterfaceLocalMulticast() ||
+		addr.IsMulticast() ||
+		addr.IsUnspecified() ||
+		!addr.IsGlobalUnicast() {
+		return true
+	}
+	if cgnatPrefix.Contains(addr) || thisNetPrefix.Contains(addr) {
+		return true
+	}
+	return false
+}
+
+func newIncludeHTTPClient(
+	lookupFn func(ctx context.Context, network, host string) ([]netip.Addr, error),
+	dialFn func(ctx context.Context, network, address string) (net.Conn, error),
+) *http.Client {
+	if lookupFn == nil {
+		lookupFn = net.DefaultResolver.LookupNetIP
+	}
+	if dialFn == nil {
+		dialer := &net.Dialer{
+			Timeout:   includeHTTPTimeout,
+			KeepAlive: 30 * time.Second,
+		}
+		dialFn = dialer.DialContext
+	}
+
+	var transport *http.Transport
+	if base, ok := http.DefaultTransport.(*http.Transport); ok {
+		transport = base.Clone()
+	} else {
+		transport = &http.Transport{}
+	}
+	transport.Proxy = nil
+	transport.DialContext = func(ctx context.Context, network, address string) (net.Conn, error) {
+		host, port, err := net.SplitHostPort(address)
+		if err != nil {
+			return nil, fmt.Errorf("invalid address %q: %w", address, err)
+		}
+
+		var addrs []netip.Addr
+		if ip, parseErr := netip.ParseAddr(host); parseErr == nil {
+			addrs = []netip.Addr{ip}
+		} else {
+			ipNet := "ip"
+			switch network {
+			case "tcp4":
+				ipNet = "ip4"
+			case "tcp6":
+				ipNet = "ip6"
+			}
+			resolved, lookupErr := lookupFn(ctx, ipNet, host)
+			if lookupErr != nil {
+				return nil, lookupErr
+			}
+			if len(resolved) == 0 {
+				return nil, fmt.Errorf("no IP addresses resolved for host %q", host)
+			}
+			addrs = resolved
+		}
+
+		for _, addr := range addrs {
+			if isBlockedIncludeIP(addr) {
+				return nil, fmt.Errorf("blocked non-public IP address %s for host %q", addr.Unmap(), host)
+			}
+		}
+
+		var lastErr error
+		for _, addr := range addrs {
+			conn, dialErr := dialFn(ctx, network, net.JoinHostPort(addr.Unmap().String(), port))
+			if dialErr == nil {
+				return conn, nil
+			}
+			lastErr = dialErr
+		}
+		return nil, lastErr
+	}
+
+	return &http.Client{
+		Timeout:   includeHTTPTimeout,
+		Transport: transport,
+		CheckRedirect: func(req *http.Request, via []*http.Request) error {
+			if len(via) >= maxIncludeHTTPRedirects {
+				return fmt.Errorf("stopped after %d redirects", maxIncludeHTTPRedirects)
+			}
+			if req.URL.Scheme != "http" && req.URL.Scheme != "https" {
+				return fmt.Errorf("redirect to unsupported scheme %q", req.URL.Scheme)
+			}
+			if ip, err := netip.ParseAddr(req.URL.Hostname()); err == nil && isBlockedIncludeIP(ip) {
+				return fmt.Errorf("redirect to blocked non-public IP %s", ip.Unmap())
+			}
+			return nil
+		},
+	}
+}
+
+var includeHTTPClient = newIncludeHTTPClient(nil, nil)
 
 var v2flyCacheTTL = 24 * time.Hour
 
@@ -693,14 +830,23 @@ func readIncludeRules(target string, isHTTP bool) ([]string, error) {
 	if isHTTP {
 		resp, requestErr := includeHTTPClient.Get(target)
 		if requestErr != nil {
-			return nil, fmt.Errorf("request include %s fail: %w", target, requestErr)
+			return nil, &IncludeFetchError{
+				Target: target,
+				Err:    fmt.Errorf("request include %s fail: %w", target, requestErr),
+			}
 		}
 		if resp.StatusCode != http.StatusOK {
 			closeErr := resp.Body.Close()
 			if closeErr != nil {
-				return nil, fmt.Errorf("request include %s fail: status %s and close body: %w", target, resp.Status, closeErr)
+				return nil, &IncludeFetchError{
+					Target: target,
+					Err:    fmt.Errorf("request include %s fail: status %s and close body: %w", target, resp.Status, closeErr),
+				}
 			}
-			return nil, fmt.Errorf("request include %s fail: status %s", target, resp.Status)
+			return nil, &IncludeFetchError{
+				Target: target,
+				Err:    fmt.Errorf("request include %s fail: status %s", target, resp.Status),
+			}
 		}
 		reader = resp.Body
 	} else {
@@ -710,13 +856,32 @@ func readIncludeRules(target string, isHTTP bool) ([]string, error) {
 		}
 	}
 
-	all, err := io.ReadAll(reader)
+	var all []byte
+	if isHTTP {
+		all, err = io.ReadAll(io.LimitReader(reader, maxIncludeHTTPBytes+1))
+	} else {
+		all, err = io.ReadAll(reader)
+	}
 	closeErr := reader.Close()
 	if err != nil {
-		return nil, fmt.Errorf("read include %s fail: %w", target, err)
+		readErr := fmt.Errorf("read include %s fail: %w", target, err)
+		if isHTTP {
+			return nil, &IncludeFetchError{Target: target, Err: readErr}
+		}
+		return nil, readErr
+	}
+	if isHTTP && int64(len(all)) > maxIncludeHTTPBytes {
+		return nil, &IncludeFetchError{
+			Target: target,
+			Err:    fmt.Errorf("include %s exceeds max size of %d bytes", target, maxIncludeHTTPBytes),
+		}
 	}
 	if closeErr != nil {
-		return nil, fmt.Errorf("close include %s fail: %w", target, closeErr)
+		cErr := fmt.Errorf("close include %s fail: %w", target, closeErr)
+		if isHTTP {
+			return nil, &IncludeFetchError{Target: target, Err: cErr}
+		}
+		return nil, cErr
 	}
 	return strings.Split(string(all), "\n"), nil
 }

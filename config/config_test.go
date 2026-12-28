@@ -2,14 +2,19 @@ package config
 
 import (
 	"bytes"
+	"context"
+	"errors"
 	"log"
 	"net"
 	"net/http"
+	"net/http/httptest"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"reflect"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -808,4 +813,291 @@ resolvers:
 	if !strings.Contains(buf.String(), "dedup window") {
 		t.Fatalf("expected nftset_ttl warning mentioning the dedup window, got log: %q", buf.String())
 	}
+}
+
+func TestIsBlockedIncludeIP(t *testing.T) {
+	tests := []struct {
+		name    string
+		ip      string
+		blocked bool
+	}{
+		{"invalid", "", true},
+		{"ipv4 loopback", "127.0.0.1", true},
+		{"ipv4 loopback high", "127.255.255.254", true},
+		{"ipv6 loopback", "::1", true},
+		{"rfc1918 10/8", "10.0.0.1", true},
+		{"rfc1918 172.16/12", "172.16.0.1", true},
+		{"rfc1918 192.168/16", "192.168.1.1", true},
+		{"ipv6 ula fc00", "fc00::1", true},
+		{"ipv6 ula fd00", "fd12:3456::1", true},
+		{"ipv4 link-local metadata", "169.254.169.254", true},
+		{"ipv6 link-local", "fe80::1", true},
+		{"ipv6 link-local with zone", "fe80::1%eth0", true},
+		{"ipv4 link-local multicast", "224.0.0.1", true},
+		{"ipv6 link-local multicast", "ff02::1", true},
+		{"ipv6 interface-local multicast", "ff01::1", true},
+		{"ipv4 multicast", "239.255.255.250", true},
+		{"ipv6 multicast", "ff0e::1", true},
+		{"ipv4 unspecified", "0.0.0.0", true},
+		{"ipv4 this network", "0.1.2.3", true},
+		{"ipv6 unspecified", "::", true},
+		{"ipv4 broadcast", "255.255.255.255", true},
+		{"cgnat low", "100.64.0.1", true},
+		{"cgnat high", "100.127.255.254", true},
+		{"ipv4-mapped loopback", "::ffff:127.0.0.1", true},
+		{"ipv4-mapped private", "::ffff:10.0.0.1", true},
+		{"ipv4-mapped link-local", "::ffff:169.254.169.254", true},
+		{"ipv4-mapped cgnat", "::ffff:100.64.0.1", true},
+		{"ipv4-mapped unspecified", "::ffff:0.0.0.0", true},
+		{"public cloudflare", "1.1.1.1", false},
+		{"public google", "8.8.8.8", false},
+		{"public example", "93.184.216.34", false},
+		{"public below cgnat", "100.63.255.255", false},
+		{"public above cgnat", "100.128.0.1", false},
+		{"public ipv6", "2606:2800:220:1:248:1893:25c8:1946", false},
+		{"public ipv4-mapped", "::ffff:93.184.216.34", false},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var addr netip.Addr
+			if tt.ip != "" {
+				var err error
+				addr, err = netip.ParseAddr(tt.ip)
+				if err != nil {
+					t.Fatalf("ParseAddr(%q) error = %v", tt.ip, err)
+				}
+			}
+			if got := isBlockedIncludeIP(addr); got != tt.blocked {
+				t.Errorf("isBlockedIncludeIP(%q) = %v, want %v", tt.ip, got, tt.blocked)
+			}
+		})
+	}
+}
+
+func TestIncludeHTTPBlocksLoopbackAndPrivateIPs(t *testing.T) {
+	var canaryHits atomic.Int32
+	canary := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		canaryHits.Add(1)
+		_, _ = w.Write([]byte("canary.example\n"))
+	}))
+	defer canary.Close()
+
+	_, err := ParseConfig(strings.NewReader(`
+addr: ":1053"
+resolvers:
+  - type: filter
+    rule:
+      - include:` + canary.URL + `/ssrf-canary
+`))
+	if err == nil {
+		t.Fatal("ParseConfig() error = nil, want loopback include to be rejected")
+	}
+	var fetchErr *IncludeFetchError
+	if !errors.As(err, &fetchErr) {
+		t.Fatalf("ParseConfig() error = %T (%v), want *IncludeFetchError", err, err)
+	}
+	if canaryHits.Load() != 0 {
+		t.Fatalf("loopback canary received %d requests, want 0", canaryHits.Load())
+	}
+
+	// Verify private, link-local, CGNAT, and IPv6/IPv4-mapped targets are rejected
+	// before any dial attempt is made.
+	var dialCalls atomic.Int32
+	origClient := includeHTTPClient
+	includeHTTPClient = newIncludeHTTPClient(nil, func(ctx context.Context, network, address string) (net.Conn, error) {
+		dialCalls.Add(1)
+		return nil, errors.New("unexpected dial attempt to " + address)
+	})
+	t.Cleanup(func() { includeHTTPClient = origClient })
+
+	blockedURLs := []string{
+		"http://127.0.0.1:8080/rules.txt",
+		"http://10.0.0.1/rules.txt",
+		"http://172.16.0.1/rules.txt",
+		"http://192.168.1.1/rules.txt",
+		"http://169.254.169.254/latest/meta-data/",
+		"http://100.64.0.1/rules.txt",
+		"http://[::1]:8080/rules.txt",
+		"http://[::ffff:127.0.0.1]:8080/rules.txt",
+	}
+	for _, u := range blockedURLs {
+		t.Run(u, func(t *testing.T) {
+			_, err := readIncludeRules(u, true)
+			if err == nil {
+				t.Fatalf("readIncludeRules(%q) error = nil, want blocked IP error", u)
+			}
+			var fe *IncludeFetchError
+			if !errors.As(err, &fe) {
+				t.Fatalf("readIncludeRules(%q) error = %T (%v), want *IncludeFetchError", u, err, err)
+			}
+		})
+	}
+	if dialCalls.Load() != 0 {
+		t.Fatalf("dialFn called %d times for blocked IPs, want 0", dialCalls.Load())
+	}
+}
+
+func TestIncludeHTTPBlocksHostnameResolvingToNonPublicIP(t *testing.T) {
+	cases := []struct {
+		name  string
+		addrs []netip.Addr
+	}{
+		{"loopback", []netip.Addr{netip.MustParseAddr("127.0.0.1")}},
+		{"mixed public and private", []netip.Addr{netip.MustParseAddr("93.184.216.34"), netip.MustParseAddr("10.0.0.5")}},
+		{"cgnat", []netip.Addr{netip.MustParseAddr("100.64.1.2")}},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var dialCalls atomic.Int32
+			origClient := includeHTTPClient
+			includeHTTPClient = newIncludeHTTPClient(
+				func(ctx context.Context, network, host string) ([]netip.Addr, error) {
+					return tc.addrs, nil
+				},
+				func(ctx context.Context, network, address string) (net.Conn, error) {
+					dialCalls.Add(1)
+					return nil, errors.New("unexpected dial attempt")
+				},
+			)
+			t.Cleanup(func() { includeHTTPClient = origClient })
+
+			_, err := readIncludeRules("http://rebind.example/rules.txt", true)
+			if err == nil {
+				t.Fatal("readIncludeRules() error = nil, want blocked IP error")
+			}
+			if dialCalls.Load() != 0 {
+				t.Fatalf("dialFn called %d times, want 0", dialCalls.Load())
+			}
+		})
+	}
+}
+
+func TestIncludeHTTPBlocksRedirectsToLoopbackAndUnsupportedSchemes(t *testing.T) {
+	var canaryHits atomic.Int32
+	canary := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		canaryHits.Add(1)
+		_, _ = w.Write([]byte("secret.internal\n"))
+	}))
+	defer canary.Close()
+
+	redirector := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/to-loopback":
+			http.Redirect(w, r, canary.URL+"/ssrf-canary", http.StatusFound)
+		case "/to-private-host":
+			http.Redirect(w, r, "http://internal.example/rules.txt", http.StatusFound)
+		case "/to-file":
+			http.Redirect(w, r, "file:///etc/passwd", http.StatusFound)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer redirector.Close()
+
+	publicIP := netip.MustParseAddr("93.184.216.34")
+	var dialer net.Dialer
+	origClient := includeHTTPClient
+	includeHTTPClient = newIncludeHTTPClient(
+		func(ctx context.Context, network, host string) ([]netip.Addr, error) {
+			switch host {
+			case "public.example":
+				return []netip.Addr{publicIP}, nil
+			case "internal.example":
+				return []netip.Addr{netip.MustParseAddr("127.0.0.1")}, nil
+			default:
+				return nil, errors.New("unexpected lookup for " + host)
+			}
+		},
+		func(ctx context.Context, network, address string) (net.Conn, error) {
+			host, _, err := net.SplitHostPort(address)
+			if err != nil || host != publicIP.String() {
+				t.Errorf("unexpected dial to %s", address)
+				return nil, errors.New("blocked unexpected dial to " + address)
+			}
+			return dialer.DialContext(ctx, "tcp", redirector.Listener.Addr().String())
+		},
+	)
+	t.Cleanup(func() { includeHTTPClient = origClient })
+
+	for _, path := range []string{"/to-loopback", "/to-private-host", "/to-file"} {
+		t.Run(path, func(t *testing.T) {
+			_, err := readIncludeRules("http://public.example"+path, true)
+			if err == nil {
+				t.Fatalf("readIncludeRules(%s) error = nil, want redirect rejection", path)
+			}
+			var fe *IncludeFetchError
+			if !errors.As(err, &fe) {
+				t.Fatalf("readIncludeRules(%s) error = %T (%v), want *IncludeFetchError", path, err, err)
+			}
+		})
+	}
+	if canaryHits.Load() != 0 {
+		t.Fatalf("loopback canary received %d requests via redirect, want 0", canaryHits.Load())
+	}
+}
+
+func TestIncludeHTTPResponseSizeLimit(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/ok":
+			_, _ = w.Write([]byte("example.com\nfoo.bar"))
+		case "/exact":
+			_, _ = w.Write(bytes.Repeat([]byte("a"), maxIncludeHTTPBytes))
+		case "/oversized":
+			_, _ = w.Write(bytes.Repeat([]byte("a"), maxIncludeHTTPBytes+1))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	publicIP := netip.MustParseAddr("93.184.216.34")
+	var dialer net.Dialer
+	origClient := includeHTTPClient
+	includeHTTPClient = newIncludeHTTPClient(
+		func(ctx context.Context, network, host string) ([]netip.Addr, error) {
+			return []netip.Addr{publicIP}, nil
+		},
+		func(ctx context.Context, network, address string) (net.Conn, error) {
+			return dialer.DialContext(ctx, "tcp", srv.Listener.Addr().String())
+		},
+	)
+	t.Cleanup(func() { includeHTTPClient = origClient })
+
+	t.Run("within limit", func(t *testing.T) {
+		got, err := readIncludeRules("http://public.example/ok", true)
+		if err != nil {
+			t.Fatalf("readIncludeRules(/ok) error = %v", err)
+		}
+		want := []string{"example.com", "foo.bar"}
+		if !reflect.DeepEqual(got, want) {
+			t.Fatalf("readIncludeRules(/ok) = %v, want %v", got, want)
+		}
+	})
+
+	t.Run("exact limit", func(t *testing.T) {
+		got, err := readIncludeRules("http://public.example/exact", true)
+		if err != nil {
+			t.Fatalf("readIncludeRules(/exact) error = %v", err)
+		}
+		if len(got) != 1 || len(got[0]) != maxIncludeHTTPBytes {
+			t.Fatalf("readIncludeRules(/exact) returned unexpected length %d", len(got[0]))
+		}
+	})
+
+	t.Run("exceeds limit", func(t *testing.T) {
+		_, err := readIncludeRules("http://public.example/oversized", true)
+		if err == nil {
+			t.Fatal("readIncludeRules(/oversized) error = nil, want max size error")
+		}
+		var fe *IncludeFetchError
+		if !errors.As(err, &fe) {
+			t.Fatalf("readIncludeRules(/oversized) error = %T (%v), want *IncludeFetchError", err, err)
+		}
+		if !strings.Contains(err.Error(), "exceeds max size") {
+			t.Fatalf("readIncludeRules(/oversized) error = %v, want message mentioning exceeds max size", err)
+		}
+	})
 }
