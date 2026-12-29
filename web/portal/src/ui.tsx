@@ -10,15 +10,15 @@ export interface Status {
 
 export function Spinner({ label }: { label?: string }) {
   return (
-    <span class="row">
-      <span class="spinner" /> {label ? <span class="muted tiny">{label}</span> : null}
+    <span class="row" role="status" aria-live="polite">
+      <span class="spinner" aria-hidden="true" /> {label ? <span class="muted tiny">{label}</span> : null}
     </span>
   )
 }
 
 export function ErrorBox({ title, detail }: { title: string; detail?: string }) {
   return (
-    <div class="notice notice-err">
+    <div class="notice notice-err" role="alert" aria-live="assertive">
       <strong>{title}</strong>
       {detail ? <code>{detail}</code> : null}
     </div>
@@ -26,7 +26,11 @@ export function ErrorBox({ title, detail }: { title: string; detail?: string }) 
 }
 
 export function OkBox({ text }: { text: string }) {
-  return <div class="notice notice-ok">{text}</div>
+  return (
+    <div class="notice notice-ok" role="status" aria-live="polite">
+      {text}
+    </div>
+  )
 }
 
 /** 空态（视觉语言 §12）：一句现状 + 一句指引，别留纯空白。 */

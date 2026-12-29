@@ -347,15 +347,19 @@ export function Config({
             </button>
           </span>
         </div>
-        {loading ? <Spinner label="加载配置…" /> : null}
-        {loadError ? (
-          <div>
-            <ErrorBox title="配置加载失败" detail={loadError} />
-            <button class="secondary" style="margin-top:.75rem" onClick={() => void loadConfig()}>
-              重试
-            </button>
-          </div>
-        ) : null}
+        <div aria-live="polite" aria-atomic="true">
+          {loading ? <Spinner label="加载配置…" /> : null}
+        </div>
+        <div aria-live="assertive" aria-atomic="true">
+          {loadError ? (
+            <div>
+              <ErrorBox title="配置加载失败" detail={loadError} />
+              <button class="secondary" style="margin-top:.75rem" onClick={() => void loadConfig()}>
+                重试
+              </button>
+            </div>
+          ) : null}
+        </div>
         {!loading && !loadError ? (
           <div class="ro-grid">
             <span>
@@ -380,15 +384,22 @@ export function Config({
             </span>
           </div>
         ) : null}
-        {cacheStatus.kind ? (
-          <div style="margin-top:1rem">
-            {cacheStatus.kind === 'ok' ? (
-              <OkBox text={cacheStatus.msg || ''} />
-            ) : (
-              <ErrorBox title={cacheStatus.msg || '出错了'} detail={cacheStatus.detail} />
-            )}
-          </div>
-        ) : null}
+        <div
+          aria-live="polite"
+          aria-atomic="true"
+          style={cacheStatus.kind === 'ok' ? 'margin-top:1rem' : undefined}
+        >
+          {cacheStatus.kind === 'ok' ? <OkBox text={cacheStatus.msg || ''} /> : null}
+        </div>
+        <div
+          aria-live="assertive"
+          aria-atomic="true"
+          style={cacheStatus.kind && cacheStatus.kind !== 'ok' ? 'margin-top:1rem' : undefined}
+        >
+          {cacheStatus.kind && cacheStatus.kind !== 'ok' ? (
+            <ErrorBox title={cacheStatus.msg || '出错了'} detail={cacheStatus.detail} />
+          ) : null}
+        </div>
       </section>
 
       {children}
@@ -402,7 +413,18 @@ export function Config({
             <h2 class="section-title">解析器</h2>
             <span class="section-actions">
               {dirty && !justSaved ? <span class="badge badge-warn">未保存</span> : null}
-              {justSaved ? <span class="badge badge-ok">已保存</span> : null}
+              <span
+                role="status"
+                aria-live="polite"
+                aria-atomic="true"
+                style={
+                  justSaved
+                    ? undefined
+                    : 'position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0'
+                }
+              >
+                {justSaved ? <span class="badge badge-ok">已保存</span> : null}
+              </span>
               <button class="secondary" disabled={busy || !loaded} onClick={() => void doValidate()}>
                 校验
               </button>
@@ -412,7 +434,9 @@ export function Config({
             </span>
           </div>
 
-          {loading ? <Spinner label="加载配置…" /> : null}
+          <div aria-live="polite" aria-atomic="true">
+            {loading ? <Spinner label="加载配置…" /> : null}
+          </div>
           {!loading && !loaded ? (
             <Empty title="配置还没加载" hint="填入上方的 API key 后会自动加载" />
           ) : null}
@@ -522,26 +546,30 @@ export function Config({
           ) : null}
 
           <div style="margin-top:1rem">
-            {status.kind === 'ok' ? <OkBox text={status.msg || ''} /> : null}
-            {status.kind === 'error' ? (
-              <ErrorBox title={status.msg || '出错了'} detail={status.detail} />
-            ) : null}
-            {status.kind === 'conflict' ? (
-              <div class="notice notice-err">
-                <strong>配置已在别处变更</strong>
-                <code>加载之后配置被别处改过了。重新加载会丢弃你本地未保存的改动。</code>
-                <div style="margin-top:.6rem">
-                  <button
-                    onClick={() => {
-                      clearStatus()
-                      void loadConfig()
-                    }}
-                  >
-                    重新加载（丢弃本地改动）
-                  </button>
+            <div aria-live="polite" aria-atomic="true">
+              {status.kind === 'ok' ? <OkBox text={status.msg || ''} /> : null}
+            </div>
+            <div aria-live="assertive" aria-atomic="true">
+              {status.kind === 'error' ? (
+                <ErrorBox title={status.msg || '出错了'} detail={status.detail} />
+              ) : null}
+              {status.kind === 'conflict' ? (
+                <div class="notice notice-err" role="alert" aria-live="assertive">
+                  <strong>配置已在别处变更</strong>
+                  <code>加载之后配置被别处改过了。重新加载会丢弃你本地未保存的改动。</code>
+                  <div style="margin-top:.6rem">
+                    <button
+                      onClick={() => {
+                        clearStatus()
+                        void loadConfig()
+                      }}
+                    >
+                      重新加载（丢弃本地改动）
+                    </button>
+                  </div>
                 </div>
-              </div>
-            ) : null}
+              ) : null}
+            </div>
           </div>
         </section>
       )}

@@ -234,15 +234,22 @@ export function ResolverForm(props: ResolverFormProps) {
       {type === 'preloader' && !props.runningPreloader ? (
         <p class="muted tiny">有名字且已保存的 preloader 才能清空缓存。</p>
       ) : null}
-      {cacheStatus.kind === 'ok' || cacheStatus.kind === 'error' ? (
-        <div class="field">
-          {cacheStatus.kind === 'ok' ? (
-            <OkBox text={cacheStatus.msg || ''} />
-          ) : (
-            <ErrorBox title={cacheStatus.msg || '出错了'} detail={cacheStatus.detail} />
-          )}
-        </div>
-      ) : null}
+      <div
+        aria-live="polite"
+        aria-atomic="true"
+        class={cacheStatus.kind === 'ok' ? 'field' : undefined}
+      >
+        {cacheStatus.kind === 'ok' ? <OkBox text={cacheStatus.msg || ''} /> : null}
+      </div>
+      <div
+        aria-live="assertive"
+        aria-atomic="true"
+        class={cacheStatus.kind === 'error' ? 'field' : undefined}
+      >
+        {cacheStatus.kind === 'error' ? (
+          <ErrorBox title={cacheStatus.msg || '出错了'} detail={cacheStatus.detail} />
+        ) : null}
+      </div>
 
       {type !== 'file' ? (
         <div class="field">
@@ -557,12 +564,14 @@ export function ResolverForm(props: ResolverFormProps) {
                   key 为空的行不会被保存。
                 </p>
               ) : null}
-              {duplicateExtraKeys.length ? (
-                <div class="notice notice-warn" style="margin-top:.4rem">
-                  <strong>重复的 key：{duplicateExtraKeys.join('、')}</strong>
-                  <code>同名 key 只会保留最后一行的值，请改名或删掉多余的行。</code>
-                </div>
-              ) : null}
+              <div aria-live="assertive" aria-atomic="true">
+                {duplicateExtraKeys.length ? (
+                  <div class="notice notice-warn" role="alert" style="margin-top:.4rem">
+                    <strong>重复的 key：{duplicateExtraKeys.join('、')}</strong>
+                    <code>同名 key 只会保留最后一行的值，请改名或删掉多余的行。</code>
+                  </div>
+                ) : null}
+              </div>
             </div>
           </details>
         </>

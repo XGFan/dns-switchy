@@ -94,8 +94,12 @@ export function Lookup({ api, onAuthRequired, compact }: LookupProps) {
           </button>
         </form>
 
-        {busy ? <Spinner label="查询中…" /> : null}
-        {reqError ? <ErrorBox title="请求失败" detail={reqError} /> : null}
+        <div aria-live="polite" aria-atomic="true">
+          {busy ? <Spinner label="查询中…" /> : null}
+        </div>
+        <div aria-live="assertive" aria-atomic="true">
+          {reqError ? <ErrorBox title="请求失败" detail={reqError} /> : null}
+        </div>
         {result ? <LookupResult result={result} compact /> : null}
       </div>
     )
@@ -161,8 +165,12 @@ export function Lookup({ api, onAuthRequired, compact }: LookupProps) {
             </span>
           </div>
 
-          {busy ? <Spinner label="查询中…" /> : null}
-          {reqError ? <ErrorBox title="请求失败" detail={reqError} /> : null}
+          <div aria-live="polite" aria-atomic="true">
+            {busy ? <Spinner label="查询中…" /> : null}
+          </div>
+          <div aria-live="assertive" aria-atomic="true">
+            {reqError ? <ErrorBox title="请求失败" detail={reqError} /> : null}
+          </div>
           {result ? <LookupResult result={result} compact={false} /> : null}
         </section>
       ) : null}

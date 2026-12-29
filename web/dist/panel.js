@@ -547,8 +547,13 @@ function Z(t, n, r, i, a, o) {
 function an({ label: e }) {
 	return /* @__PURE__ */ Z("span", {
 		class: "row",
+		role: "status",
+		"aria-live": "polite",
 		children: [
-			/* @__PURE__ */ Z("span", { class: "spinner" }),
+			/* @__PURE__ */ Z("span", {
+				class: "spinner",
+				"aria-hidden": "true"
+			}),
 			" ",
 			e ? /* @__PURE__ */ Z("span", {
 				class: "muted tiny",
@@ -560,12 +565,16 @@ function an({ label: e }) {
 function Q({ title: e, detail: t }) {
 	return /* @__PURE__ */ Z("div", {
 		class: "notice notice-err",
+		role: "alert",
+		"aria-live": "assertive",
 		children: [/* @__PURE__ */ Z("strong", { children: e }), t ? /* @__PURE__ */ Z("code", { children: t }) : null]
 	});
 }
 function on({ text: e }) {
 	return /* @__PURE__ */ Z("div", {
 		class: "notice notice-ok",
+		role: "status",
+		"aria-live": "polite",
 		children: e
 	});
 }
@@ -674,11 +683,19 @@ function ln({ api: e, onAuthRequired: t, compact: n }) {
 				})
 			]
 		}),
-		s ? /* @__PURE__ */ Z(an, { label: "查询中…" }) : null,
-		d ? /* @__PURE__ */ Z(Q, {
-			title: "请求失败",
-			detail: d
-		}) : null,
+		/* @__PURE__ */ Z("div", {
+			"aria-live": "polite",
+			"aria-atomic": "true",
+			children: s ? /* @__PURE__ */ Z(an, { label: "查询中…" }) : null
+		}),
+		/* @__PURE__ */ Z("div", {
+			"aria-live": "assertive",
+			"aria-atomic": "true",
+			children: d ? /* @__PURE__ */ Z(Q, {
+				title: "请求失败",
+				detail: d
+			}) : null
+		}),
 		l ? /* @__PURE__ */ Z(un, {
 			result: l,
 			compact: !0
@@ -757,11 +774,19 @@ function ln({ api: e, onAuthRequired: t, compact: n }) {
 					})]
 				})]
 			}),
-			s ? /* @__PURE__ */ Z(an, { label: "查询中…" }) : null,
-			d ? /* @__PURE__ */ Z(Q, {
-				title: "请求失败",
-				detail: d
-			}) : null,
+			/* @__PURE__ */ Z("div", {
+				"aria-live": "polite",
+				"aria-atomic": "true",
+				children: s ? /* @__PURE__ */ Z(an, { label: "查询中…" }) : null
+			}),
+			/* @__PURE__ */ Z("div", {
+				"aria-live": "assertive",
+				"aria-atomic": "true",
+				children: d ? /* @__PURE__ */ Z(Q, {
+					title: "请求失败",
+					detail: d
+				}) : null
+			}),
 			l ? /* @__PURE__ */ Z(un, {
 				result: l,
 				compact: !1
@@ -1042,13 +1067,21 @@ function sr(e) {
 			class: "muted tiny",
 			children: "有名字且已保存的 preloader 才能清空缓存。"
 		}) : null,
-		f.kind === "ok" || f.kind === "error" ? /* @__PURE__ */ Z("div", {
-			class: "field",
-			children: f.kind === "ok" ? /* @__PURE__ */ Z(on, { text: f.msg || "" }) : /* @__PURE__ */ Z(Q, {
+		/* @__PURE__ */ Z("div", {
+			"aria-live": "polite",
+			"aria-atomic": "true",
+			class: f.kind === "ok" ? "field" : void 0,
+			children: f.kind === "ok" ? /* @__PURE__ */ Z(on, { text: f.msg || "" }) : null
+		}),
+		/* @__PURE__ */ Z("div", {
+			"aria-live": "assertive",
+			"aria-atomic": "true",
+			class: f.kind === "error" ? "field" : void 0,
+			children: f.kind === "error" ? /* @__PURE__ */ Z(Q, {
 				title: f.msg || "出错了",
 				detail: f.detail
-			})
-		}) : null,
+			}) : null
+		}),
 		r === "file" ? null : /* @__PURE__ */ Z("div", {
 			class: "field",
 			children: [/* @__PURE__ */ Z("label", { children: ["name ", /* @__PURE__ */ Z("span", {
@@ -1392,11 +1425,16 @@ function sr(e) {
 								style: "margin:.35rem 0 0",
 								children: "key 为空的行不会被保存。"
 							}) : null,
-							R.length ? /* @__PURE__ */ Z("div", {
-								class: "notice notice-warn",
-								style: "margin-top:.4rem",
-								children: [/* @__PURE__ */ Z("strong", { children: ["重复的 key：", R.join("、")] }), /* @__PURE__ */ Z("code", { children: "同名 key 只会保留最后一行的值，请改名或删掉多余的行。" })]
-							}) : null
+							/* @__PURE__ */ Z("div", {
+								"aria-live": "assertive",
+								"aria-atomic": "true",
+								children: R.length ? /* @__PURE__ */ Z("div", {
+									class: "notice notice-warn",
+									role: "alert",
+									style: "margin-top:.4rem",
+									children: [/* @__PURE__ */ Z("strong", { children: ["重复的 key：", R.join("、")] }), /* @__PURE__ */ Z("code", { children: "同名 key 只会保留最后一行的值，请改名或删掉多余的行。" })]
+								}) : null
+							})
 						]
 					})
 				]
@@ -1654,16 +1692,24 @@ function lr({ api: e, onAuthRequired: t, onDirtyChange: n, retryToken: r, childr
 						})]
 					})]
 				}),
-				a ? /* @__PURE__ */ Z(an, { label: "加载配置…" }) : null,
-				s ? /* @__PURE__ */ Z("div", { children: [/* @__PURE__ */ Z(Q, {
-					title: "配置加载失败",
-					detail: s
-				}), /* @__PURE__ */ Z("button", {
-					class: "secondary",
-					style: "margin-top:.75rem",
-					onClick: () => void K(),
-					children: "重试"
-				})] }) : null,
+				/* @__PURE__ */ Z("div", {
+					"aria-live": "polite",
+					"aria-atomic": "true",
+					children: a ? /* @__PURE__ */ Z(an, { label: "加载配置…" }) : null
+				}),
+				/* @__PURE__ */ Z("div", {
+					"aria-live": "assertive",
+					"aria-atomic": "true",
+					children: s ? /* @__PURE__ */ Z("div", { children: [/* @__PURE__ */ Z(Q, {
+						title: "配置加载失败",
+						detail: s
+					}), /* @__PURE__ */ Z("button", {
+						class: "secondary",
+						style: "margin-top:.75rem",
+						onClick: () => void K(),
+						children: "重试"
+					})] }) : null
+				}),
 				!a && !s ? /* @__PURE__ */ Z("div", {
 					class: "ro-grid",
 					children: [
@@ -1704,13 +1750,21 @@ function lr({ api: e, onAuthRequired: t, onDirtyChange: n, retryToken: r, childr
 						})] })
 					]
 				}) : null,
-				A.kind ? /* @__PURE__ */ Z("div", {
-					style: "margin-top:1rem",
-					children: A.kind === "ok" ? /* @__PURE__ */ Z(on, { text: A.msg || "" }) : /* @__PURE__ */ Z(Q, {
+				/* @__PURE__ */ Z("div", {
+					"aria-live": "polite",
+					"aria-atomic": "true",
+					style: A.kind === "ok" ? "margin-top:1rem" : void 0,
+					children: A.kind === "ok" ? /* @__PURE__ */ Z(on, { text: A.msg || "" }) : null
+				}),
+				/* @__PURE__ */ Z("div", {
+					"aria-live": "assertive",
+					"aria-atomic": "true",
+					style: A.kind && A.kind !== "ok" ? "margin-top:1rem" : void 0,
+					children: A.kind && A.kind !== "ok" ? /* @__PURE__ */ Z(Q, {
 						title: A.msg || "出错了",
 						detail: A.detail
-					})
-				}) : null
+					}) : null
+				})
 			]
 		}),
 		i,
@@ -1729,10 +1783,16 @@ function lr({ api: e, onAuthRequired: t, onDirtyChange: n, retryToken: r, childr
 								class: "badge badge-warn",
 								children: "未保存"
 							}) : null,
-							w ? /* @__PURE__ */ Z("span", {
-								class: "badge badge-ok",
-								children: "已保存"
-							}) : null,
+							/* @__PURE__ */ Z("span", {
+								role: "status",
+								"aria-live": "polite",
+								"aria-atomic": "true",
+								style: w ? void 0 : "position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0",
+								children: w ? /* @__PURE__ */ Z("span", {
+									class: "badge badge-ok",
+									children: "已保存"
+								}) : null
+							}),
 							/* @__PURE__ */ Z("button", {
 								class: "secondary",
 								disabled: S || !l,
@@ -1748,7 +1808,11 @@ function lr({ api: e, onAuthRequired: t, onDirtyChange: n, retryToken: r, childr
 						]
 					})]
 				}),
-				a ? /* @__PURE__ */ Z(an, { label: "加载配置…" }) : null,
+				/* @__PURE__ */ Z("div", {
+					"aria-live": "polite",
+					"aria-atomic": "true",
+					children: a ? /* @__PURE__ */ Z(an, { label: "加载配置…" }) : null
+				}),
 				!a && !l ? /* @__PURE__ */ Z(sn, {
 					title: "配置还没加载",
 					hint: "填入上方的 API key 后会自动加载"
@@ -1873,14 +1937,20 @@ function lr({ api: e, onAuthRequired: t, onDirtyChange: n, retryToken: r, childr
 				}) : null,
 				/* @__PURE__ */ Z("div", {
 					style: "margin-top:1rem",
-					children: [
-						E.kind === "ok" ? /* @__PURE__ */ Z(on, { text: E.msg || "" }) : null,
-						E.kind === "error" ? /* @__PURE__ */ Z(Q, {
+					children: [/* @__PURE__ */ Z("div", {
+						"aria-live": "polite",
+						"aria-atomic": "true",
+						children: E.kind === "ok" ? /* @__PURE__ */ Z(on, { text: E.msg || "" }) : null
+					}), /* @__PURE__ */ Z("div", {
+						"aria-live": "assertive",
+						"aria-atomic": "true",
+						children: [E.kind === "error" ? /* @__PURE__ */ Z(Q, {
 							title: E.msg || "出错了",
 							detail: E.detail
-						}) : null,
-						E.kind === "conflict" ? /* @__PURE__ */ Z("div", {
+						}) : null, E.kind === "conflict" ? /* @__PURE__ */ Z("div", {
 							class: "notice notice-err",
+							role: "alert",
+							"aria-live": "assertive",
 							children: [
 								/* @__PURE__ */ Z("strong", { children: "配置已在别处变更" }),
 								/* @__PURE__ */ Z("code", { children: "加载之后配置被别处改过了。重新加载会丢弃你本地未保存的改动。" }),
@@ -1894,8 +1964,8 @@ function lr({ api: e, onAuthRequired: t, onDirtyChange: n, retryToken: r, childr
 									})
 								})
 							]
-						}) : null
-					]
+						}) : null]
+					})]
 				})
 			]
 		})
