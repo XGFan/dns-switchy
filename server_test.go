@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"dns-switchy/config"
+	"dns-switchy/nftset"
 	"dns-switchy/resolver"
 	"dns-switchy/util"
 	"encoding/json"
@@ -16,9 +17,12 @@ import (
 	"path/filepath"
 	"reflect"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/AdguardTeam/dnsproxy/upstream"
 	"github.com/miekg/dns"
 )
 
@@ -1108,4 +1112,315 @@ func TestHttpWriterFailReturnsErrorMessage(t *testing.T) {
 	if body.Error != "boom" || body.Resolver != "up" {
 		t.Fatalf("body = %+v, want resolver=up error=boom", body)
 	}
+}
+
+type mockSlowUpstream struct {
+	addr      string
+	delay     time.Duration
+	ip        string
+	exchanges *atomic.Int64
+}
+
+func (u *mockSlowUpstream) Exchange(_ context.Context, req *dns.Msg) (*dns.Msg, error) {
+	u.exchanges.Add(1)
+	if u.delay > 0 {
+		time.Sleep(u.delay)
+	}
+	return makeAResponse(req, u.ip), nil
+}
+
+func (u *mockSlowUpstream) Address() string { return u.addr }
+func (u *mockSlowUpstream) Close() error    { return nil }
+
+type countingNftWriter struct {
+	calls     atomic.Int64
+	completed atomic.Bool
+	delay     time.Duration
+}
+
+func (w *countingNftWriter) Add(_ context.Context, _ string, _ []net.IP, _ time.Duration) error {
+	w.calls.Add(1)
+	if w.delay > 0 {
+		time.Sleep(w.delay)
+	}
+	w.completed.Store(true)
+	return nil
+}
+
+type orderingCheckResponseWriter struct {
+	*captureDNSResponseWriter
+	nftDone  *atomic.Bool
+	sawEarly *atomic.Bool
+}
+
+func (w *orderingCheckResponseWriter) WriteMsg(msg *dns.Msg) error {
+	if !w.nftDone.Load() {
+		w.sawEarly.Store(true)
+	}
+	return w.captureDNSResponseWriter.WriteMsg(msg)
+}
+
+func TestDnsMsgHandlerCoalescesConcurrentCacheMisses(t *testing.T) {
+	const (
+		nCallers   = 20
+		nUpstreams = 2
+	)
+	var (
+		resolveCalls  atomic.Int64
+		exchangeCalls atomic.Int64
+	)
+	multi := resolver.NewMultiUpstream([]upstream.Upstream{
+		&mockSlowUpstream{addr: "up1", delay: 40 * time.Millisecond, ip: "93.184.216.34", exchanges: &exchangeCalls},
+		&mockSlowUpstream{addr: "up2", delay: 40 * time.Millisecond, ip: "93.184.216.34", exchanges: &exchangeCalls},
+	})
+	t.Cleanup(func() { _ = multi.Close() })
+
+	nftW := &countingNftWriter{delay: 25 * time.Millisecond}
+	res := &nftAwareResolver{
+		testResolver: &testResolver{
+			ttl:      time.Minute,
+			acceptFn: func(*dns.Msg) bool { return true },
+			resolveFn: func(msg *dns.Msg) (*dns.Msg, error) {
+				resolveCalls.Add(1)
+				return multi.Exchange(context.Background(), msg)
+			},
+		},
+		set: "corp4",
+		ttl: time.Hour,
+	}
+
+	server := newServerForTest([]resolver.DnsResolver{res})
+	server.dnsCache = util.NewDnsCache(time.Minute)
+	server.nftWriter = nftW
+
+	var (
+		sawEarly atomic.Bool
+		start    = make(chan struct{})
+		wg       sync.WaitGroup
+		wires    = make([]*orderingCheckResponseWriter, nCallers)
+		reqs     = make([]*dns.Msg, nCallers)
+	)
+	for i := 0; i < nCallers; i++ {
+		name := "cold.example.com."
+		if i%2 == 1 {
+			name = "COLD.Example.COM"
+		}
+		q := makeQuery(name, dns.TypeA)
+		q.Id = uint16(1000 + i)
+		q.RecursionDesired = i%2 == 0
+		q.CheckingDisabled = i%3 == 0
+		reqs[i] = q
+		wires[i] = &orderingCheckResponseWriter{
+			captureDNSResponseWriter: newCaptureDNSResponseWriter(),
+			nftDone:                  &nftW.completed,
+			sawEarly:                 &sawEarly,
+		}
+		wg.Add(1)
+		go func(idx int) {
+			defer wg.Done()
+			<-start
+			server.dnsMsgHandler(&DnsWriter{
+				writer:   wires[idx],
+				msg:      reqs[idx],
+				start:    time.Now().UnixMilli(),
+				queryLog: config.QueryLogOff,
+			}, reqs[idx])
+		}(i)
+	}
+	close(start)
+	wg.Wait()
+
+	if got := resolveCalls.Load(); got != 1 {
+		t.Fatalf("Resolve calls = %d, want 1", got)
+	}
+	if got := exchangeCalls.Load(); got != nUpstreams {
+		t.Fatalf("upstream Exchange calls = %d, want %d", got, nUpstreams)
+	}
+	if got := nftW.calls.Load(); got != 1 {
+		t.Fatalf("nftWriter.Add calls = %d, want 1", got)
+	}
+	if sawEarly.Load() {
+		t.Fatal("at least one client received a DNS reply before nftWriter.Add completed")
+	}
+
+	for i := 0; i < nCallers; i++ {
+		got := wires[i].msg
+		if got == nil {
+			t.Fatalf("client %d received nil response", i)
+		}
+		if got.Rcode != dns.RcodeSuccess {
+			t.Fatalf("client %d rcode = %s, want NOERROR", i, dns.RcodeToString[got.Rcode])
+		}
+		if got.Id != reqs[i].Id {
+			t.Fatalf("client %d id = %d, want %d", i, got.Id, reqs[i].Id)
+		}
+		if got.RecursionDesired != reqs[i].RecursionDesired {
+			t.Fatalf("client %d RD = %v, want %v", i, got.RecursionDesired, reqs[i].RecursionDesired)
+		}
+		if got.CheckingDisabled != reqs[i].CheckingDisabled {
+			t.Fatalf("client %d CD = %v, want %v", i, got.CheckingDisabled, reqs[i].CheckingDisabled)
+		}
+		if len(got.Answer) != 1 || got.Answer[0].(*dns.A).A.String() != "93.184.216.34" {
+			t.Fatalf("client %d answer = %v, want 93.184.216.34", i, got.Answer)
+		}
+	}
+}
+
+func TestDnsMsgHandlerSwapResolversIsolatesInFlightMiss(t *testing.T) {
+	oldRes := &closeCountingResolver{
+		answerIP:  "10.0.0.1",
+		inResolve: make(chan struct{}, 1),
+		release:   make(chan struct{}),
+	}
+	server := newServerForTest([]resolver.DnsResolver{oldRes})
+	server.dnsCache = util.NewDnsCache(time.Minute)
+
+	// Start a cache-miss query on gen1 that blocks inside Resolve.
+	oldWire := newCaptureDNSResponseWriter()
+	oldQuery := makeQuery("swap-isolated.example.", dns.TypeA)
+	oldQuery.Id = 101
+	oldDone := make(chan struct{})
+	go func() {
+		defer close(oldDone)
+		server.dnsMsgHandler(&DnsWriter{
+			writer:   oldWire,
+			msg:      oldQuery,
+			start:    time.Now().UnixMilli(),
+			queryLog: config.QueryLogOff,
+		}, oldQuery)
+	}()
+	<-oldRes.inResolve
+
+	// Swap to gen2 while gen1's singleflight is still in progress.
+	newRes := &closeCountingResolver{answerIP: "20.0.0.2"}
+	if err := server.swapToResolvers([]resolver.DnsResolver{newRes}); err != nil {
+		t.Fatalf("swapToResolvers fail: %v", err)
+	}
+
+	// Query the exact same domain after swap: must use gen2's fresh singleflight
+	// and return immediately with gen2's answer without waiting for gen1.
+	newWire := newCaptureDNSResponseWriter()
+	newQuery := makeQuery("swap-isolated.example.", dns.TypeA)
+	newQuery.Id = 202
+	newDone := make(chan struct{})
+	go func() {
+		defer close(newDone)
+		server.dnsMsgHandler(&DnsWriter{
+			writer:   newWire,
+			msg:      newQuery,
+			start:    time.Now().UnixMilli(),
+			queryLog: config.QueryLogOff,
+		}, newQuery)
+	}()
+
+	select {
+	case <-newDone:
+	case <-time.After(time.Second):
+		close(oldRes.release)
+		t.Fatal("post-swap query blocked on retired generation's singleflight")
+	}
+	if newWire.msg == nil || len(newWire.msg.Answer) == 0 || newWire.msg.Answer[0].(*dns.A).A.String() != "20.0.0.2" {
+		t.Fatalf("post-swap answer = %v, want 20.0.0.2", newWire.msg)
+	}
+
+	// Release gen1 and verify the in-flight query completes with gen1's answer
+	// without poisoning the cache for subsequent queries.
+	close(oldRes.release)
+	<-oldDone
+	if oldWire.msg == nil || len(oldWire.msg.Answer) == 0 || oldWire.msg.Answer[0].(*dns.A).A.String() != "10.0.0.1" {
+		t.Fatalf("pre-swap answer = %v, want 10.0.0.1", oldWire.msg)
+	}
+
+	checkWire := newCaptureDNSResponseWriter()
+	checkQuery := makeQuery("swap-isolated.example.", dns.TypeA)
+	checkQuery.Id = 303
+	server.dnsMsgHandler(&DnsWriter{
+		writer:   checkWire,
+		msg:      checkQuery,
+		start:    time.Now().UnixMilli(),
+		queryLog: config.QueryLogOff,
+	}, checkQuery)
+	if checkWire.msg == nil || len(checkWire.msg.Answer) == 0 || checkWire.msg.Answer[0].(*dns.A).A.String() != "20.0.0.2" {
+		t.Fatalf("post-release cached answer = %v, want 20.0.0.2 (retired gen must not poison cache)", checkWire.msg)
+	}
+}
+
+func BenchmarkConcurrentCacheMiss(b *testing.B) {
+	const (
+		nCallers     = 20
+		upstreamWait = 500 * time.Microsecond
+		nftWait      = 500 * time.Microsecond
+	)
+
+	runBurst := func(b *testing.B, coalesced bool) {
+		var exchangeCalls atomic.Int64
+		multi := resolver.NewMultiUpstream([]upstream.Upstream{
+			&mockSlowUpstream{addr: "up1", delay: upstreamWait, ip: "93.184.216.34", exchanges: &exchangeCalls},
+			&mockSlowUpstream{addr: "up2", delay: upstreamWait, ip: "93.184.216.34", exchanges: &exchangeCalls},
+		})
+		defer func() { _ = multi.Close() }()
+
+		rawNft := &countingNftWriter{delay: nftWait}
+		res := &nftAwareResolver{
+			testResolver: &testResolver{
+				ttl:      time.Minute,
+				acceptFn: func(*dns.Msg) bool { return true },
+				resolveFn: func(msg *dns.Msg) (*dns.Msg, error) {
+					return multi.Exchange(context.Background(), msg)
+				},
+			},
+			set: "corp4",
+			ttl: time.Hour,
+		}
+
+		server := newServerForTest([]resolver.DnsResolver{res})
+		server.dnsCache = util.NewDnsCache(time.Minute)
+		if coalesced {
+			server.nftWriter = nftset.NewDedupWriter(rawNft)
+		} else {
+			server.nftWriter = rawNft
+		}
+
+		b.ReportAllocs()
+		b.ResetTimer()
+		for i := 0; i < b.N; i++ {
+			b.StopTimer()
+			server.dnsCache.Clear()
+			if coalesced {
+				server.nftWriter = nftset.NewDedupWriter(rawNft)
+			}
+			b.StartTimer()
+
+			var wg sync.WaitGroup
+			start := make(chan struct{})
+			for c := 0; c < nCallers; c++ {
+				wg.Add(1)
+				go func(id uint16) {
+					defer wg.Done()
+					q := makeQuery("bench.example.com.", dns.TypeA)
+					q.Id = id
+					w := &DnsWriter{
+						writer:   newCaptureDNSResponseWriter(),
+						msg:      q,
+						start:    time.Now().UnixMilli(),
+						queryLog: config.QueryLogOff,
+					}
+					<-start
+					if coalesced {
+						server.dnsMsgHandler(w, q)
+					} else {
+						server.resolveOnly(w, q)
+					}
+				}(uint16(c + 1))
+			}
+			close(start)
+			wg.Wait()
+		}
+		b.StopTimer()
+		b.ReportMetric(float64(exchangeCalls.Load())/float64(b.N), "upstream_exchanges/op")
+		b.ReportMetric(float64(rawNft.calls.Load())/float64(b.N), "nft_calls/op")
+	}
+
+	b.Run("Uncoalesced", func(b *testing.B) { runBurst(b, false) })
+	b.Run("Coalesced", func(b *testing.B) { runBurst(b, true) })
 }

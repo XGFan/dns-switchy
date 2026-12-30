@@ -5,6 +5,8 @@ import (
 	"errors"
 	"net"
 	"reflect"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -103,4 +105,226 @@ func TestDedupWriterShortTimeoutDoesNotSuppressLongerOne(t *testing.T) {
 	if len(inner.calls) != 3 {
 		t.Fatalf("writes = %d, want 3 (permanent entry covers any timeout within the window)", len(inner.calls))
 	}
+}
+
+type blockingWriter struct {
+	mu      sync.Mutex
+	calls   int
+	entered chan struct{}
+	release chan struct{}
+	failOn  func(call int) error
+}
+
+func (b *blockingWriter) Add(_ context.Context, _ string, _ []net.IP, _ time.Duration) error {
+	b.mu.Lock()
+	b.calls++
+	call := b.calls
+	b.mu.Unlock()
+
+	if b.entered != nil {
+		select {
+		case b.entered <- struct{}{}:
+		default:
+		}
+	}
+	if b.release != nil {
+		<-b.release
+	}
+	if b.failOn != nil {
+		return b.failOn(call)
+	}
+	return nil
+}
+
+func (b *blockingWriter) callCount() int {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.calls
+}
+
+func TestDedupWriterCoalescesConcurrentInflightWrites(t *testing.T) {
+	now := time.Unix(1_000_000, 0)
+	inner := &blockingWriter{
+		entered: make(chan struct{}, 1),
+		release: make(chan struct{}),
+	}
+	d := newTestDedup(inner, &now)
+	ips := []net.IP{net.ParseIP("10.10.0.1")}
+
+	const callers = 10
+	var returned atomic.Int32
+	errs := make(chan error, callers)
+	var wg sync.WaitGroup
+	for i := 0; i < callers; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			err := d.Add(context.Background(), "corp4", ips, time.Hour)
+			returned.Add(1)
+			errs <- err
+		}()
+	}
+
+	// Wait for the leader to enter inner.Add.
+	<-inner.entered
+	// Give waiters a moment to queue on the in-flight channel.
+	time.Sleep(20 * time.Millisecond)
+
+	if got := returned.Load(); got != 0 {
+		t.Fatalf("%d caller(s) returned before inner.Add finished, want 0", got)
+	}
+	if got := inner.callCount(); got != 1 {
+		t.Fatalf("inner.Add calls while in flight = %d, want 1", got)
+	}
+
+	close(inner.release)
+	wg.Wait()
+	close(errs)
+
+	for err := range errs {
+		if err != nil {
+			t.Fatalf("unexpected Add error: %v", err)
+		}
+	}
+	if got := inner.callCount(); got != 1 {
+		t.Fatalf("total inner.Add calls = %d, want 1", got)
+	}
+}
+
+func TestDedupWriterInflightFailureNotCachedAndRetriesCleanly(t *testing.T) {
+	now := time.Unix(1_000_000, 0)
+	entered1 := make(chan struct{}, 1)
+	release1 := make(chan struct{})
+	var calls atomic.Int32
+
+	inner := &funcWriter{fn: func(_ context.Context, _ string, _ []net.IP, _ time.Duration) error {
+		n := calls.Add(1)
+		if n == 1 {
+			entered1 <- struct{}{}
+			<-release1
+			return errors.New("nft transient error")
+		}
+		return nil
+	}}
+	d := newTestDedup(inner, &now)
+	ips := []net.IP{net.ParseIP("10.10.0.2")}
+
+	errCh := make(chan error, 2)
+	// Leader (will fail on call 1)
+	go func() {
+		errCh <- d.Add(context.Background(), "corp4", ips, time.Hour)
+	}()
+	<-entered1
+
+	// Waiter (waits on leader, then retries cleanly after leader fails)
+	waiterErr := make(chan error, 1)
+	go func() {
+		waiterErr <- d.Add(context.Background(), "corp4", ips, time.Hour)
+	}()
+	time.Sleep(20 * time.Millisecond)
+
+	close(release1)
+
+	if err := <-errCh; err == nil {
+		t.Fatal("leader error = nil, want transient error")
+	}
+	if err := <-waiterErr; err != nil {
+		t.Fatalf("waiter retry error = %v, want nil", err)
+	}
+	if got := calls.Load(); got != 2 {
+		t.Fatalf("inner.Add calls = %d, want 2 (1 failed + 1 retry)", got)
+	}
+
+	// Now the IP should be recorded in d.seen so a third call is skipped.
+	if err := d.Add(context.Background(), "corp4", ips, time.Hour); err != nil {
+		t.Fatalf("third Add error = %v, want nil", err)
+	}
+	if got := calls.Load(); got != 2 {
+		t.Fatalf("inner.Add calls after cached write = %d, want 2", got)
+	}
+}
+
+func TestDedupWriterWaitRespectsContextCancellation(t *testing.T) {
+	now := time.Unix(1_000_000, 0)
+	inner := &blockingWriter{
+		entered: make(chan struct{}, 1),
+		release: make(chan struct{}),
+	}
+	d := newTestDedup(inner, &now)
+	ips := []net.IP{net.ParseIP("10.10.0.3")}
+
+	leaderDone := make(chan error, 1)
+	go func() {
+		leaderDone <- d.Add(context.Background(), "corp4", ips, time.Hour)
+	}()
+	<-inner.entered
+
+	ctx, cancel := context.WithCancel(context.Background())
+	waiterDone := make(chan error, 1)
+	go func() {
+		waiterDone <- d.Add(ctx, "corp4", ips, time.Hour)
+	}()
+	time.Sleep(15 * time.Millisecond)
+	cancel()
+
+	select {
+	case err := <-waiterDone:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("waiter error = %v, want context.Canceled", err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("waiter did not unblock on ctx cancellation")
+	}
+
+	close(inner.release)
+	if err := <-leaderDone; err != nil {
+		t.Fatalf("leader error = %v, want nil", err)
+	}
+}
+
+func TestDedupWriterUnrelatedKeysRunConcurrently(t *testing.T) {
+	now := time.Unix(1_000_000, 0)
+	enteredA := make(chan struct{}, 1)
+	releaseA := make(chan struct{})
+	inner := &funcWriter{fn: func(_ context.Context, _ string, ips []net.IP, _ time.Duration) error {
+		if ips[0].String() == "10.10.0.10" {
+			enteredA <- struct{}{}
+			<-releaseA
+		}
+		return nil
+	}}
+	d := newTestDedup(inner, &now)
+
+	doneA := make(chan error, 1)
+	go func() {
+		doneA <- d.Add(context.Background(), "corp4", []net.IP{net.ParseIP("10.10.0.10")}, time.Hour)
+	}()
+	<-enteredA
+
+	doneB := make(chan error, 1)
+	go func() {
+		doneB <- d.Add(context.Background(), "corp4", []net.IP{net.ParseIP("10.10.0.11")}, time.Hour)
+	}()
+
+	select {
+	case err := <-doneB:
+		if err != nil {
+			t.Fatalf("unrelated IP Add error = %v", err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("unrelated IP blocked while another IP was in flight")
+	}
+
+	close(releaseA)
+	if err := <-doneA; err != nil {
+		t.Fatalf("first IP Add error = %v", err)
+	}
+}
+
+type funcWriter struct {
+	fn func(ctx context.Context, set string, ips []net.IP, ttl time.Duration) error
+}
+
+func (f *funcWriter) Add(ctx context.Context, set string, ips []net.IP, ttl time.Duration) error {
+	return f.fn(ctx, set, ips, ttl)
 }

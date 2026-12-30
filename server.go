@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -25,6 +26,7 @@ import (
 	"dns-switchy/util"
 
 	"github.com/miekg/dns"
+	"golang.org/x/sync/singleflight"
 )
 
 //go:embed all:web/dist
@@ -66,6 +68,7 @@ type resolverGen struct {
 	inUse     atomic.Int64
 	retired   bool
 	closeOnce sync.Once
+	flight    singleflight.Group
 }
 
 func (g *resolverGen) closeAll() {
@@ -322,6 +325,28 @@ func spaHandlerFS(subFS fs.FS) http.Handler {
 	})
 }
 
+type resolveResult struct {
+	upstream resolver.DnsResolver
+	resp     *dns.Msg
+	rcode    int
+	err      error
+}
+
+func flightKey(q dns.Question) string {
+	return q.Name + "|" + strconv.Itoa(int(q.Qtype)) + "|" + strconv.Itoa(int(q.Qclass))
+}
+
+func writeResolveResult(resultWriter ResultWriter, res resolveResult) {
+	switch {
+	case res.err != nil:
+		resultWriter.Fail(res.upstream, res.err)
+	case res.resp != nil:
+		resultWriter.Success(res.upstream, res.resp)
+	default:
+		resultWriter.Rcode(res.rcode)
+	}
+}
+
 func (s *DnsSwitchyServer) dnsMsgHandler(resultWriter ResultWriter, msg *dns.Msg) {
 	if checkAndUnify(msg) != nil {
 		if msg == nil {
@@ -336,7 +361,16 @@ func (s *DnsSwitchyServer) dnsMsgHandler(resultWriter ResultWriter, msg *dns.Msg
 		resultWriter.Success("dnsCache", &cached)
 		return
 	}
-	s.resolveOnly(resultWriter, msg)
+	gen := s.acquireGen()
+	defer s.releaseGen(gen)
+	if gen == nil {
+		resultWriter.Rcode(dns.RcodeRefused)
+		return
+	}
+	v, _, _ := gen.flight.Do(flightKey(msg.Question[0]), func() (any, error) {
+		return s.resolveWithGen(gen, msg), nil
+	})
+	writeResolveResult(resultWriter, v.(resolveResult))
 }
 
 func (s *DnsSwitchyServer) resolveOnly(resultWriter ResultWriter, msg *dns.Msg) {
@@ -351,6 +385,10 @@ func (s *DnsSwitchyServer) resolveOnly(resultWriter ResultWriter, msg *dns.Msg) 
 	}
 	gen := s.acquireGen()
 	defer s.releaseGen(gen)
+	writeResolveResult(resultWriter, s.resolveWithGen(gen, msg))
+}
+
+func (s *DnsSwitchyServer) resolveWithGen(gen *resolverGen, msg *dns.Msg) resolveResult {
 	var resolvers []resolver.DnsResolver
 	if gen != nil {
 		resolvers = gen.resolvers
@@ -360,25 +398,23 @@ func (s *DnsSwitchyServer) resolveOnly(resultWriter ResultWriter, msg *dns.Msg) 
 			resp, err := upstream.Resolve(msg)
 			if err != nil {
 				if errors.Is(err, resolver.BreakError) {
-					resultWriter.Fail(upstream, err)
-					return
+					return resolveResult{upstream: upstream, err: err}
 				}
 				if i < len(resolvers)-1 {
 					continue
-				} else {
-					resultWriter.Fail(upstream, err)
 				}
-			} else {
-				if resp.Rcode == dns.RcodeSuccess && len(resp.Answer) > 0 {
-					s.writeNftSet(upstream, resp)
+				return resolveResult{upstream: upstream, err: err}
+			}
+			if resp.Rcode == dns.RcodeSuccess && len(resp.Answer) > 0 {
+				s.writeNftSet(upstream, resp)
+				if s.gen.Load() == gen {
 					s.dnsCache.Set(msg.Question[0], *resp, upstream.TTL())
 				}
-				resultWriter.Success(upstream, resp)
 			}
-			return
+			return resolveResult{upstream: upstream, resp: resp}
 		}
 	}
-	resultWriter.Rcode(dns.RcodeRefused)
+	return resolveResult{rcode: dns.RcodeRefused}
 }
 
 // writeNftSet 在「配了 nftset 的 resolver」cache-miss 解析成功后，把答案里的 A 记录 IP
