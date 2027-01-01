@@ -17,17 +17,27 @@ func (s *DnsSwitchyServer) authEnabled() bool {
 	return s.apiKey != ""
 }
 
-// requireAPIKey 包装一个 /api/* handler：未配置 api_key 时直接放行（向后兼容），
-// 配置了则要求请求头 X-Api-Key 匹配，否则 401。
+// requireAPIKey 包装一个 /api/* handler：配置了 api_key 时要求请求头 X-Api-Key 匹配，
+// 否则 401；未配置 api_key 时校验 Host 属于本地允许列表（防 DNS rebinding），否则 403。
 //
 // 比较前先 sha256 再 subtle.ConstantTimeCompare：两者都定长，避免长度不同导致的
 // 提前返回泄漏 key 长度。
 func (s *DnsSwitchyServer) requireAPIKey(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		if s.authEnabled() && !apiKeyMatches(s.apiKey, r.Header.Get(apiKeyHeader)) {
+		if s.authEnabled() {
+			if !apiKeyMatches(s.apiKey, r.Header.Get(apiKeyHeader)) {
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(http.StatusUnauthorized)
+				_, _ = w.Write([]byte(`{"error":"unauthorized"}` + "\n"))
+				return
+			}
+			next(w, r)
+			return
+		}
+		if !s.hostAllowed(r.Host) {
 			w.Header().Set("Content-Type", "application/json")
-			w.WriteHeader(http.StatusUnauthorized)
-			_, _ = w.Write([]byte(`{"error":"unauthorized"}` + "\n"))
+			w.WriteHeader(http.StatusForbidden)
+			_, _ = w.Write([]byte(`{"error":"host not allowed"}` + "\n"))
 			return
 		}
 		next(w, r)

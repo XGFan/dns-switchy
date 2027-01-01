@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"dns-switchy/config"
 	"dns-switchy/util"
 	"encoding/json"
 	"io"
@@ -403,4 +404,151 @@ func genLen(g *resolverGen) int {
 		return 0
 	}
 	return len(g.resolvers)
+}
+
+func TestHostAllowed(t *testing.T) {
+	allowed := []string{"dns.home.arpa", "Router-Custom."}
+	cases := []struct {
+		name string
+		host string
+		want bool
+	}{
+		{"ipv4 bare", "192.168.1.1", true},
+		{"ipv4 with port", "127.0.0.1:7070", true},
+		{"ipv6 bare", "[::1]", true},
+		{"ipv6 with port", "[::1]:7070", true},
+		{"ipv6 ula with port", "[fd00::1]:1444", true},
+		{"ipv6 unbracketed rejected", "::1", false},
+		{"ipv4 in brackets rejected", "[127.0.0.1]:7070", false},
+		{"localhost bare", "localhost", true},
+		{"localhost upper trailing dot", "LOCALHOST.:7070", true},
+		{"sub localhost", "dns.localhost:7070", true},
+		{"dot local", "router.local:7070", true},
+		{"dot local upper trailing dot", "ROUTER.LOCAL.", true},
+		{"dot lan", "openwrt.lan:7070", true},
+		{"bare dot local rejected", ".local", false},
+		{"bare dot lan rejected", ".lan", false},
+		{"double trailing dot rejected", "localhost..", false},
+		{"double dot rejected", "a..local", false},
+		{"configured allowed_hosts", "dns.home.arpa:7070", true},
+		{"configured allowed_hosts case and dot", "DNS.HOME.ARPA.", true},
+		{"configured single label", "router-custom:7070", true},
+		{"unconfigured single label rejected", "router:7070", false},
+		{"external domain rejected", "inert-rebind.invalid:7070", false},
+		{"external domain bare rejected", "evil.example", false},
+		{"localhost prefix spoof rejected", "localhost.evil.com:7070", false},
+		{"local suffix spoof rejected", "router.local.evil.com:7070", false},
+		{"embedded userinfo rejected", "localhost@evil.com:7070", false},
+		{"embedded userinfo reverse rejected", "evil.com@localhost:7070", false},
+		{"empty port rejected", "127.0.0.1:", false},
+		{"bad port alpha rejected", "localhost:abc", false},
+		{"bad port zero rejected", "localhost:0", false},
+		{"bad port overflow rejected", "localhost:65536", false},
+		{"path in host rejected", "localhost:7070/api", false},
+		{"empty host rejected", "", false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := hostAllowed(tc.host, allowed); got != tc.want {
+				t.Fatalf("hostAllowed(%q) = %v, want %v", tc.host, got, tc.want)
+			}
+		})
+	}
+}
+
+func TestOriginHostMatches(t *testing.T) {
+	cases := []struct {
+		name   string
+		origin string
+		host   string
+		want   bool
+	}{
+		{"ipv4 match", "http://127.0.0.1:7070", "127.0.0.1:7070", true},
+		{"ipv6 canonical match", "http://[0:0:0:0:0:0:0:1]:7070", "[::1]:7070", true},
+		{"case and trailing dot match", "http://LOCALHOST.:7070", "localhost:7070", true},
+		{"referer with path match", "http://router.local:7070/panel?x=1", "ROUTER.LOCAL.:7070", true},
+		{"port mismatch", "http://localhost:8080", "localhost:7070", false},
+		{"null origin rejected", "null", "localhost:7070", false},
+		{"missing scheme rejected", "localhost:7070", "localhost:7070", false},
+		{"non-http scheme rejected", "javascript:alert(1)", "localhost:7070", false},
+		{"userinfo rejected", "http://user@localhost:7070", "localhost:7070", false},
+		{"malformed host rejected", "http://localhost:7070", "localhost:bad", false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := originHostMatches(tc.origin, tc.host); got != tc.want {
+				t.Fatalf("originHostMatches(%q, %q) = %v, want %v", tc.origin, tc.host, got, tc.want)
+			}
+		})
+	}
+}
+
+func TestAPIHostValidationEnforcedWithoutAPIKey(t *testing.T) {
+	server, _, _ := newConfigEditorServer(t)
+	server.allowedHosts = []string{"dns.home.arpa"}
+	mux := server.httpMux()
+
+	t.Run("rebind rejected on read and write routes", func(t *testing.T) {
+		reqs := []struct {
+			method, path, body string
+		}{
+			{http.MethodGet, "/api/config", ""},
+			{http.MethodGet, "/api/stats", ""},
+			{http.MethodPost, "/api/config/validate", `{"resolvers":[]}`},
+			{http.MethodPost, "/api/cache/clear", `{"target":"global"}`},
+		}
+		for _, tc := range reqs {
+			r := httptest.NewRequest(tc.method, "http://127.0.0.1:7070"+tc.path, strings.NewReader(tc.body))
+			r.Host = "inert-rebind.invalid:7070"
+			r.Header.Set("Origin", "http://inert-rebind.invalid:7070")
+			if tc.method == http.MethodPost {
+				r.Header.Set("Content-Type", "application/json")
+			}
+			w := httptest.NewRecorder()
+			mux.ServeHTTP(w, r)
+			if w.Code != http.StatusForbidden {
+				t.Fatalf("%s %s with rebound Host = %d, want 403 (body=%s)", tc.method, tc.path, w.Code, w.Body.String())
+			}
+		}
+	})
+
+	t.Run("allowed local and configured hosts succeed", func(t *testing.T) {
+		for _, host := range []string{"127.0.0.1:7070", "[::1]:7070", "localhost:7070", "router.local:7070", "DNS.HOME.ARPA.:7070"} {
+			r := httptest.NewRequest(http.MethodPost, "http://127.0.0.1:7070/api/config/validate", strings.NewReader(`{"resolvers":[]}`))
+			r.Host = host
+			r.Header.Set("Origin", "http://"+host)
+			r.Header.Set("Content-Type", "application/json")
+			w := httptest.NewRecorder()
+			mux.ServeHTTP(w, r)
+			if w.Code != http.StatusOK {
+				t.Fatalf("Host %q = %d, want 200 (body=%s)", host, w.Code, w.Body.String())
+			}
+		}
+	})
+
+	t.Run("external host allowed when api_key is set and provided", func(t *testing.T) {
+		server.apiKey = "secret-key"
+		r := httptest.NewRequest(http.MethodPost, "http://127.0.0.1:7070/api/config/validate", strings.NewReader(`{"resolvers":[]}`))
+		r.Host = "dns.public.example.com"
+		r.Header.Set("Content-Type", "application/json")
+		r.Header.Set(apiKeyHeader, "secret-key")
+		w := httptest.NewRecorder()
+		mux.ServeHTTP(w, r)
+		if w.Code != http.StatusOK {
+			t.Fatalf("with api_key and external Host = %d, want 200 (body=%s)", w.Code, w.Body.String())
+		}
+	})
+}
+
+func TestParseConfigAllowedHosts(t *testing.T) {
+	conf, err := config.ParseConfig(strings.NewReader("addr: \":1053\"\nallowed_hosts:\n  - \" DNS.Home.Arpa. \"\n  - router\nresolvers: []\n"))
+	if err != nil {
+		t.Fatalf("ParseConfig: %v", err)
+	}
+	if len(conf.AllowedHosts) != 2 || conf.AllowedHosts[0] != "dns.home.arpa" || conf.AllowedHosts[1] != "router" {
+		t.Fatalf("AllowedHosts = %v, want [dns.home.arpa router]", conf.AllowedHosts)
+	}
+	if _, err := config.ParseConfig(strings.NewReader("addr: \":1053\"\nallowed_hosts:\n  - \"bad:7070\"\nresolvers: []\n")); err == nil {
+		t.Fatal("expected error for allowed_hosts entry with port")
+	}
 }

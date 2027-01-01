@@ -209,6 +209,9 @@ type SwitchyConfig struct {
 	NftSetTable string // 统一 nft 表/族，默认 "inet fw4"
 	// ApiKey 非空时，全部 /api/* 需带 X-Api-Key 头；缺省空 = 不鉴权（向后兼容）。
 	ApiKey string
+	// AllowedHosts lists optional extra hostnames (without port) accepted in the
+	// HTTP Host header on /api/* requests when ApiKey is unset.
+	AllowedHosts []string
 	// QueryLog 控制每条 DNS 查询的日志，缺省 errors。
 	QueryLog QueryLog
 	// RulesetPaths is the sorted, deduplicated set of absolute local paths
@@ -265,13 +268,14 @@ func (h *HttpConfig) CreateListener() (net.Listener, error) {
 }
 
 type _SwitchyConfig struct {
-	Addr        string                   `yaml:"addr,omitempty"`
-	TTL         time.Duration            `yaml:"ttl,omitempty"`
-	Http        string                   `yaml:"http,omitempty"`
-	Resolvers   []map[string]interface{} `yaml:"resolvers,omitempty"`
-	NftSetTable string                   `yaml:"nftset_table,omitempty"`
-	ApiKey      string                   `yaml:"api_key,omitempty"`
-	QueryLog    string                   `yaml:"query_log,omitempty"`
+	Addr         string                   `yaml:"addr,omitempty"`
+	TTL          time.Duration            `yaml:"ttl,omitempty"`
+	Http         string                   `yaml:"http,omitempty"`
+	Resolvers    []map[string]interface{} `yaml:"resolvers,omitempty"`
+	NftSetTable  string                   `yaml:"nftset_table,omitempty"`
+	ApiKey       string                   `yaml:"api_key,omitempty"`
+	AllowedHosts []string                 `yaml:"allowed_hosts,omitempty"`
+	QueryLog     string                   `yaml:"query_log,omitempty"`
 }
 
 type ResolverType string
@@ -432,6 +436,10 @@ func ParseConfig(contentReader io.Reader) (*SwitchyConfig, error) {
 	if _config.ApiKey != "" && apiKey == "" {
 		return nil, fmt.Errorf("api_key is whitespace-only; remove the key entirely to disable auth")
 	}
+	allowedHosts, err := parseAllowedHosts(_config.AllowedHosts)
+	if err != nil {
+		return nil, err
+	}
 	queryLog, err := parseQueryLog(_config.QueryLog)
 	if err != nil {
 		return nil, err
@@ -444,9 +452,26 @@ func ParseConfig(contentReader io.Reader) (*SwitchyConfig, error) {
 		Resolvers:    resolverConfigs,
 		NftSetTable:  nftSetTable,
 		ApiKey:       apiKey,
+		AllowedHosts: allowedHosts,
 		QueryLog:     queryLog,
 		RulesetPaths: sortedSetKeys(rulesets),
 	}, nil
+}
+
+func parseAllowedHosts(raw []string) ([]string, error) {
+	if len(raw) == 0 {
+		return nil, nil
+	}
+	out := make([]string, 0, len(raw))
+	for _, entry := range raw {
+		h := strings.ToLower(strings.TrimSpace(entry))
+		h = strings.TrimSuffix(h, ".")
+		if h == "" || strings.ContainsAny(h, " \t\r\n/@?#\\:[]") || strings.HasPrefix(h, ".") || strings.HasSuffix(h, ".") || strings.Contains(h, "..") {
+			return nil, fmt.Errorf("invalid allowed_hosts entry %q", entry)
+		}
+		out = append(out, h)
+	}
+	return out, nil
 }
 
 // warnNftSetTTL 校验 nftset 元素 timeout 不短于该 resolver 的生效缓存 TTL（计划 §3.2）：

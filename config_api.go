@@ -4,7 +4,11 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"net"
 	"net/http"
+	"net/netip"
+	"net/url"
+	"strconv"
 	"strings"
 
 	"dns-switchy/config"
@@ -292,10 +296,136 @@ func (s *DnsSwitchyServer) guardWrite(r *http.Request) (guardErr, bool) {
 	if strings.TrimSpace(strings.ToLower(ct)) != "application/json" {
 		return guardErr{http.StatusUnsupportedMediaType, "content-type must be application/json"}, true
 	}
-	if !s.authEnabled() && !sameOriginOK(r) {
-		return guardErr{http.StatusForbidden, "cross-origin request rejected"}, true
+	if !s.authEnabled() {
+		if !s.hostAllowed(r.Host) {
+			return guardErr{http.StatusForbidden, "host not allowed"}, true
+		}
+		if !sameOriginOK(r) {
+			return guardErr{http.StatusForbidden, "cross-origin request rejected"}, true
+		}
 	}
 	return guardErr{}, false
+}
+
+func (s *DnsSwitchyServer) hostAllowed(rawHost string) bool {
+	return hostAllowed(rawHost, s.allowedHosts)
+}
+
+// hostAllowed reports whether rawHost (from r.Host) is a valid local host:
+// an IP literal, localhost (*.localhost), .local or .lan hostname, or an entry
+// in allowedHosts. Malformed Host headers are rejected.
+func hostAllowed(rawHost string, allowedHosts []string) bool {
+	host, _, ok := parseHostPort(rawHost)
+	if !ok {
+		return false
+	}
+	if _, err := netip.ParseAddr(host); err == nil {
+		return true
+	}
+	if host == "localhost" || strings.HasSuffix(host, ".localhost") {
+		return true
+	}
+	if strings.HasSuffix(host, ".local") || strings.HasSuffix(host, ".lan") {
+		return true
+	}
+	for _, entry := range allowedHosts {
+		if norm, ok := normalizeAllowedHost(entry); ok && host == norm {
+			return true
+		}
+	}
+	return false
+}
+
+// parseHostPort parses an HTTP Host header or URL authority (host or host:port),
+// handling bracketed IPv6 literals, validating numeric ports (1..65535), and
+// normalizing hostnames (lowercase, single trailing dot stripped) and IP
+// literals (canonical netip.Addr form).
+func parseHostPort(raw string) (host, port string, ok bool) {
+	if raw == "" || strings.ContainsAny(raw, " \t\r\n/@?#\\") {
+		return "", "", false
+	}
+	if strings.HasPrefix(raw, "[") {
+		if strings.HasSuffix(raw, "]") {
+			h := raw[1 : len(raw)-1]
+			addr, err := netip.ParseAddr(h)
+			if err != nil || !addr.Is6() {
+				return "", "", false
+			}
+			return addr.String(), "", true
+		}
+		h, p, err := net.SplitHostPort(raw)
+		if err != nil || !validPort(p) {
+			return "", "", false
+		}
+		addr, err := netip.ParseAddr(h)
+		if err != nil || !addr.Is6() {
+			return "", "", false
+		}
+		return addr.String(), p, true
+	}
+	if strings.ContainsAny(raw, "[]") {
+		return "", "", false
+	}
+	h := raw
+	if strings.Contains(raw, ":") {
+		var err error
+		h, port, err = net.SplitHostPort(raw)
+		if err != nil || !validPort(port) {
+			return "", "", false
+		}
+	}
+	if addr, err := netip.ParseAddr(h); err == nil {
+		if addr.Is6() {
+			// Unbracketed IPv6 literal is malformed in HTTP Host headers.
+			return "", "", false
+		}
+		return addr.String(), port, true
+	}
+	norm, valid := normalizeHostname(h)
+	if !valid {
+		return "", "", false
+	}
+	return norm, port, true
+}
+
+func validPort(p string) bool {
+	if p == "" {
+		return false
+	}
+	for i := 0; i < len(p); i++ {
+		if p[i] < '0' || p[i] > '9' {
+			return false
+		}
+	}
+	n, err := strconv.Atoi(p)
+	return err == nil && n >= 1 && n <= 65535
+}
+
+func normalizeHostname(h string) (string, bool) {
+	if h == "" {
+		return "", false
+	}
+	h = strings.ToLower(h)
+	h = strings.TrimSuffix(h, ".")
+	if h == "" || strings.HasPrefix(h, ".") || strings.HasSuffix(h, ".") || strings.Contains(h, "..") {
+		return "", false
+	}
+	for i := 0; i < len(h); i++ {
+		c := h[i]
+		isValid := (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-' || c == '.'
+		if !isValid {
+			return "", false
+		}
+	}
+	return h, true
+}
+
+func normalizeAllowedHost(entry string) (string, bool) {
+	e := strings.TrimSpace(entry)
+	if e == "" {
+		return "", false
+	}
+	return normalizeHostname(e)
 }
 
 // sameOriginOK rejects cross-site requests by comparing the Origin (preferred)
@@ -314,15 +444,23 @@ func sameOriginOK(r *http.Request) bool {
 }
 
 func originHostMatches(rawURL, host string) bool {
-	// Strip scheme.
-	if i := strings.Index(rawURL, "://"); i >= 0 {
-		rawURL = rawURL[i+3:]
+	u, err := url.Parse(rawURL)
+	if err != nil || u.User != nil || u.Host == "" {
+		return false
 	}
-	// Keep only the authority (host[:port]) part.
-	if i := strings.IndexAny(rawURL, "/?#"); i >= 0 {
-		rawURL = rawURL[:i]
+	scheme := strings.ToLower(u.Scheme)
+	if scheme != "http" && scheme != "https" {
+		return false
 	}
-	return rawURL == host
+	oHost, oPort, ok := parseHostPort(u.Host)
+	if !ok {
+		return false
+	}
+	rHost, rPort, ok := parseHostPort(host)
+	if !ok {
+		return false
+	}
+	return oHost == rHost && oPort == rPort
 }
 
 // decodeConfigRequest enforces a body-size limit and decodes the JSON request,

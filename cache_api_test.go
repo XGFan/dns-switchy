@@ -20,7 +20,7 @@ import (
 
 func postCacheClear(t *testing.T, srv *DnsSwitchyServer, method, body string) (int, map[string]interface{}) {
 	t.Helper()
-	r := httptest.NewRequest(method, "/api/cache/clear", strings.NewReader(body))
+	r := httptest.NewRequest(method, "http://127.0.0.1/api/cache/clear", strings.NewReader(body))
 	r.Header.Set("Content-Type", "application/json")
 	w := httptest.NewRecorder()
 	srv.httpMux().ServeHTTP(w, r)

@@ -211,7 +211,7 @@ func TestHttpHandlerNormalizeQuestionKey(t *testing.T) {
 		},
 	}})
 
-	r := httptest.NewRequest(http.MethodGet, "/api/query?question=WWW.Example.COM&type=A", nil)
+	r := httptest.NewRequest(http.MethodGet, "http://127.0.0.1/api/query?question=WWW.Example.COM&type=A", nil)
 	w := httptest.NewRecorder()
 
 	server.httpMux().ServeHTTP(w, r)
@@ -239,7 +239,7 @@ func TestHttpHandlerSetsRecursionDesired(t *testing.T) {
 		},
 	}})
 
-	r := httptest.NewRequest(http.MethodGet, "/api/query?question=smzdm.com&type=A", nil)
+	r := httptest.NewRequest(http.MethodGet, "http://127.0.0.1/api/query?question=smzdm.com&type=A", nil)
 	w := httptest.NewRecorder()
 
 	server.httpMux().ServeHTTP(w, r)
@@ -268,7 +268,7 @@ func TestHttpHandlerDefaultsTypeToA(t *testing.T) {
 		},
 	}})
 
-	r := httptest.NewRequest(http.MethodGet, "/api/query?question=example.com", nil)
+	r := httptest.NewRequest(http.MethodGet, "http://127.0.0.1/api/query?question=example.com", nil)
 	w := httptest.NewRecorder()
 
 	server.httpMux().ServeHTTP(w, r)
@@ -293,7 +293,7 @@ func TestHttpHandlerMissingQuestionReturnsBadRequest(t *testing.T) {
 		},
 	}})
 
-	r := httptest.NewRequest(http.MethodGet, "/api/query?type=A", nil)
+	r := httptest.NewRequest(http.MethodGet, "http://127.0.0.1/api/query?type=A", nil)
 	w := httptest.NewRecorder()
 
 	server.httpMux().ServeHTTP(w, r)
@@ -725,7 +725,7 @@ func TestHttpInvalidTypeReturnsBadRequest(t *testing.T) {
 		},
 	}})
 
-	r := httptest.NewRequest(http.MethodGet, "/api/query?question=example.com&type=NOT_A_REAL_TYPE", nil)
+	r := httptest.NewRequest(http.MethodGet, "http://127.0.0.1/api/query?question=example.com&type=NOT_A_REAL_TYPE", nil)
 	w := httptest.NewRecorder()
 
 	server.httpMux().ServeHTTP(w, r)

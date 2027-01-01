@@ -77,19 +77,20 @@ func (g *resolverGen) closeAll() {
 }
 
 type DnsSwitchyServer struct {
-	config     *config.SwitchyConfig
-	udpServer  *dns.Server
-	tcpServer  *dns.Server
-	httpServer *http.Server
-	gen        atomic.Pointer[resolverGen]
-	genMu      sync.RWMutex // protects gen.inUse / gen.retired
-	dnsCache   util.Cache
-	nftWriter  nftset.Writer
-	configCtl  *ConfigController // nil when the config editor API is not wired (e.g. unit tests)
-	apiKey     string            // 见 auth.go：空 = 不鉴权；创建后只读
-	stats      *queryStats       // nil = 不统计（单测直接构造的 server）
-	shutdown   bool
-	wg         sync.WaitGroup
+	config       *config.SwitchyConfig
+	udpServer    *dns.Server
+	tcpServer    *dns.Server
+	httpServer   *http.Server
+	gen          atomic.Pointer[resolverGen]
+	genMu        sync.RWMutex // protects gen.inUse / gen.retired
+	dnsCache     util.Cache
+	nftWriter    nftset.Writer
+	configCtl    *ConfigController // nil when the config editor API is not wired (e.g. unit tests)
+	apiKey       string            // 见 auth.go：空 = 不鉴权；创建后只读
+	allowedHosts []string          // 未配 api_key 时额外放行的 Host 名；创建后只读
+	stats        *queryStats       // nil = 不统计（单测直接构造的 server）
+	shutdown     bool
+	wg           sync.WaitGroup
 
 	// 由 Listen 预先绑定；Start 只在这些 socket 上 serve。
 	udpConn      net.PacketConn
@@ -419,12 +420,13 @@ func Create(conf *config.SwitchyConfig) (*DnsSwitchyServer, error) {
 		conf.TTL = calcTTL(resolvers)
 	}
 	s := &DnsSwitchyServer{
-		config:    conf,
-		dnsCache:  util.NewDnsCache(conf.TTL),
-		nftWriter: nftset.NewDedupWriter(nftset.NewExecWriter(conf.NftSetTable)),
-		apiKey:    conf.ApiKey,
-		stats:     newQueryStats(),
-		wg:        sync.WaitGroup{},
+		config:       conf,
+		dnsCache:     util.NewDnsCache(conf.TTL),
+		nftWriter:    nftset.NewDedupWriter(nftset.NewExecWriter(conf.NftSetTable)),
+		apiKey:       conf.ApiKey,
+		allowedHosts: conf.AllowedHosts,
+		stats:        newQueryStats(),
+		wg:           sync.WaitGroup{},
 	}
 	s.gen.Store(&resolverGen{resolvers: resolvers})
 	return s, nil
