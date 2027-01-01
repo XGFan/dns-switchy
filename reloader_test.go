@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 )
 
@@ -186,6 +187,17 @@ func TestSaveCreatesTimestampedBackupAndAtomicWrite(t *testing.T) {
 	backups, _ = filepath.Glob(path + ".*.bak")
 	if len(backups) != 2 {
 		t.Fatalf("backup count after second save = %d, want 2", len(backups))
+	}
+	if runtime.GOOS != "windows" {
+		for _, b := range backups {
+			info, err := os.Stat(b)
+			if err != nil {
+				t.Fatalf("stat backup %s: %v", b, err)
+			}
+			if got := info.Mode().Perm(); got != 0600 {
+				t.Errorf("backup %s mode = %04o, want 0600", b, got)
+			}
+		}
 	}
 }
 

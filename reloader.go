@@ -130,7 +130,7 @@ func (c *ConfigController) Save(b []byte) error {
 	// with no existing file just skips the backup).
 	if existing, err := os.ReadFile(c.path); err == nil {
 		backup := fmt.Sprintf("%s.%d.bak", c.path, time.Now().UnixNano())
-		if werr := os.WriteFile(backup, existing, 0644); werr != nil {
+		if werr := os.WriteFile(backup, existing, 0600); werr != nil {
 			return fmt.Errorf("write backup %s: %w", backup, werr)
 		}
 	}
